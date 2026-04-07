@@ -3,9 +3,16 @@ from flask import Blueprint, request, jsonify
 from supabase_client import get_supabase
 from datetime import datetime
 import traceback
+import os
 
 invoices_bp = Blueprint("invoices", __name__)
 supabase = get_supabase()
+
+# When True, stock is expected to be adjusted by DB triggers on invoice_items insert/delete.
+# Keep this enabled in production to avoid double stock updates.
+USE_DB_STOCK_TRIGGER = str(os.getenv("USE_DB_STOCK_TRIGGER", "true")).strip().lower() in [
+    "1", "true", "yes", "on"
+]
 
 ITEM_COLUMNS = [
     "shirt",
@@ -366,18 +373,21 @@ def create_invoice():
                 })
             supabase.table("invoice_items").insert(invoice_items_payload).execute()
             
-            # Decrement stock for each item sold
+            # Decrement stock for each item sold only when DB triggers are not handling stock.
             stock_table = _resolve_stock_table()
             students_table = _resolve_students_table()
-            if stock_table and students_table:
+            if (not USE_DB_STOCK_TRIGGER) and stock_table and students_table:
                 try:
                     student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
                     student = student_resp.data[0] if student_resp.data else {}
                     
+                    # Load stock rows ONCE to avoid N database queries
+                    stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+                    
+                    # Aggregate decrements by stock row id so each row is updated once per invoice.
+                    decrement_by_stock_id = {}
+                    
                     for line in normalized_items:
-                        # Find the matching stock row
-                        stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                        
                         # We use the same picking logic as _pick_price_for_item but to find the ID
                         best_match_id = None
                         max_score = -1
@@ -405,11 +415,13 @@ def create_invoice():
                                 best_match_id = row.get("id")
                         
                         if best_match_id:
-                            # Update stock: decrement by line["quantity"]
-                            current_stock_resp = supabase.table(stock_table).select("stock").eq("id", best_match_id).execute()
-                            if current_stock_resp.data:
-                                current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                                supabase.table(stock_table).update({"stock": max(0, current_stock - line["quantity"])}).eq("id", best_match_id).execute()
+                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + int(line["quantity"])
+
+                    for stock_id, qty_to_reduce in decrement_by_stock_id.items():
+                        current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).execute()
+                        if current_stock_resp.data:
+                            current_stock = int(current_stock_resp.data[0].get("stock") or 0)
+                            supabase.table(stock_table).update({"stock": max(0, current_stock - qty_to_reduce)}).eq("id", stock_id).execute()
                 except Exception as e:
                     print(f"Stock decrement error: {str(e)}")
                     traceback.print_exc()
@@ -577,9 +589,9 @@ def return_item(invoice_id, item_id):
             if student_resp.data:
                 student = student_resp.data[0]
 
-        # 3. Increment stock
+        # 3. Increment stock only when DB triggers are not handling stock.
         stock_table = _resolve_stock_table()
-        if stock_table and school_id:
+        if (not USE_DB_STOCK_TRIGGER) and stock_table and school_id:
             try:
                 stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
                 
