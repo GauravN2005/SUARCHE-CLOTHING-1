@@ -20,6 +20,29 @@ python app.py
 
 The server will start at `http://localhost:5000`
 
+### 3. Deploy Backend on Vercel
+
+This backend is now configured for Vercel serverless deployment.
+
+#### Required files
+- `backend/vercel.json`
+- `backend/api/index.py`
+
+#### Deploy steps
+1. Import the repository in Vercel.
+2. In project settings, set **Root Directory** to `backend`.
+3. Framework preset: **Other**.
+4. Add environment variables from `backend/.env.example`:
+    - `FLASK_ENV=production`
+    - `SECRET_KEY=...`
+    - `SUPABASE_URL=...`
+    - `SUPABASE_ANON_KEY=...`
+    - `CORS_ORIGINS=https://your-frontend.vercel.app`
+5. Deploy.
+
+After deploy, your health URL will be:
+- `https://<your-backend-project>.vercel.app/health`
+
 ---
 
 ## Architecture
@@ -115,6 +138,9 @@ Backend configuration is in `backend/config.py`:
 ```
 backend/
 ├── app.py              # Main Flask app
+├── vercel.json         # Vercel backend routing config
+├── api/
+│   └── index.py        # Vercel serverless entrypoint
 ├── config.py           # Configuration
 ├── supabase_client.py  # Supabase client utility
 ├── requirements.txt    # Python dependencies
