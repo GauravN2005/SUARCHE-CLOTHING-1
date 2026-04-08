@@ -966,6 +966,7 @@ function renderBillingStudentsTable(filterText = '') {
         if (invoiceNumber.length > 20 && invoiceNumber.includes('-')) invoiceNumber = 'INV-' + invoiceNumber.split('-')[1];
         invoiceNumber = invoiceNumber.toLowerCase();
         const studentName = String(inv.student_name || '').toLowerCase();
+        const studentStd = String(inv.student_std || inv.std || '').toLowerCase();
         const status = String(inv.status || '').toLowerCase();
         const paymentMode = String(inv.payment_mode || '').toLowerCase();
         const createdAt = String(inv.created_at || '').toLowerCase();
@@ -973,6 +974,7 @@ function renderBillingStudentsTable(filterText = '') {
             invoiceId.includes(lower) ||
             invoiceNumber.includes(lower) ||
             studentName.includes(lower) ||
+            studentStd.includes(lower) ||
             paymentMode.includes(lower) ||
             status.includes(lower) ||
             createdAt.includes(lower)
@@ -1014,6 +1016,7 @@ function renderBillingStudentsTable(filterText = '') {
                 return num;
             })()}</td>
             <td>${inv.student_name || '-'}</td>
+            <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
@@ -1404,6 +1407,7 @@ function renderInvoicesTable() {
         tr.innerHTML = `
             <td class="font-medium">#${invoiceLabel}</td>
             <td>${inv.student_name || '-'}</td>
+            <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>

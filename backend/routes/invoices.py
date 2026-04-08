@@ -262,8 +262,14 @@ def get_invoices_by_school(school_id):
         student_map = {}
         students_table = _resolve_students_table()
         if student_ids and students_table:
-            students_response = supabase.table(students_table).select("id, student_name").in_("id", student_ids).execute()
-            student_map = {row.get("id"): row.get("student_name") for row in (students_response.data or [])}
+            students_response = supabase.table(students_table).select("id, student_name, std").in_("id", student_ids).execute()
+            student_map = {
+                row.get("id"): {
+                    "student_name": row.get("student_name"),
+                    "std": row.get("std"),
+                }
+                for row in (students_response.data or [])
+            }
 
         school_name = None
         school_response = supabase.table("schools").select("school_name").eq("id", school_id).limit(1).execute()
@@ -273,7 +279,9 @@ def get_invoices_by_school(school_id):
         enriched = []
         for row in invoices:
             item = dict(row)
-            item["student_name"] = student_map.get(row.get("student_id"))
+            student_info = student_map.get(row.get("student_id")) or {}
+            item["student_name"] = student_info.get("student_name")
+            item["student_std"] = student_info.get("std")
             item["school_name"] = school_name
             enriched.append(item)
 
