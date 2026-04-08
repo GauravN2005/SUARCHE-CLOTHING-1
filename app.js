@@ -257,6 +257,11 @@ function showView(viewId) {
     document.querySelectorAll('.view, #app-shell').forEach(el => el.classList.add('hidden'));
     const target = document.getElementById(viewId);
     if (target) target.classList.remove('hidden');
+
+    // Ensure school list is always refreshed when this screen is shown.
+    if (viewId === 'view-school-select') {
+        fetchSchools().catch(() => {});
+    }
 }
 
 function showRegisterModal() {
@@ -577,7 +582,13 @@ function fetchSchools() {
     return fetch(`${API_BASE}/schools`)
         .then(res => res.json())
         .then(data => {
-            const rows = Array.isArray(data?.data) ? data.data : [];
+            const rows = Array.isArray(data)
+                ? data
+                : Array.isArray(data?.data)
+                    ? data.data
+                    : Array.isArray(data?.schools)
+                        ? data.schools
+                        : [];
             state.schools = rows
                 .map((row, idx) => {
                     const id = row?.id ? String(row.id) : '';
@@ -1246,9 +1257,13 @@ function exportTotalSaleXls() {
     const book = XLSX.utils.book_new();
     let sheetsAdded = 0;
 
+    const getInvoiceUserLabel = (inv) => {
+        return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
+    };
+
     // --- Cash Excel ---
     if (cashInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Total Amount', 'Status', 'Payment Mode']];
+        const rows = [['Invoice ID', 'Student Name', 'User', 'Total Amount', 'Status', 'Payment Mode']];
         let grandTotal = 0;
 
         cashInvoices.forEach(inv => {
@@ -1259,6 +1274,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
                 'Cash',
@@ -1266,7 +1282,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', Number(grandTotal.toFixed(2)), '', '']);
+        rows.push(['TOTAL', '', '', Number(grandTotal.toFixed(2)), '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
@@ -1275,7 +1291,7 @@ function exportTotalSaleXls() {
 
     // --- Online Excel ---
     if (onlineInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
+        const rows = [['Invoice ID', 'Student Name', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
         let grandTotal = 0;
 
         onlineInvoices.forEach(inv => {
@@ -1286,6 +1302,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
                 'Online',
@@ -1294,7 +1311,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', Number(grandTotal.toFixed(2)), '', '', '']);
+        rows.push(['TOTAL', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
@@ -2182,6 +2199,7 @@ function persistInvoice(status, paymentMode, utrNo) {
         items: invoiceItems,
         payment_mode: (paymentMode || 'cash').toLowerCase(),
         utr_no: utrNo || null,
+        created_by_user_id: state.user?.id || null,
     };
 
     return fetch(`${API_BASE}/invoices`, {

@@ -259,7 +259,11 @@ def get_invoices_by_school(school_id):
             invoices = []
 
         student_ids = [row.get("student_id") for row in invoices if row.get("student_id")]
+        creator_user_ids = [row.get("created_by_user_id") for row in invoices if row.get("created_by_user_id")]
+        creator_texts = [str(row.get("created_by") or "").strip().lower() for row in invoices if str(row.get("created_by") or "").strip()]
         student_map = {}
+        creator_map = {}
+        creator_lookup_map = {}
         students_table = _resolve_students_table()
         if student_ids and students_table:
             students_response = supabase.table(students_table).select("id, student_name, std").in_("id", student_ids).execute()
@@ -270,6 +274,21 @@ def get_invoices_by_school(school_id):
                 }
                 for row in (students_response.data or [])
             }
+
+        if creator_user_ids or creator_texts:
+            try:
+                users_response = supabase.table("users").select("id, username, email").execute()
+
+                for row in (users_response.data or []):
+                    display_name = row.get("username") or row.get("email") or "User"
+                    creator_map[str(row.get("id") or "")] = display_name
+
+                    for lookup_value in [row.get("username"), row.get("email")]:
+                        lookup_key = str(lookup_value or "").strip().lower()
+                        if lookup_key:
+                            creator_lookup_map[lookup_key] = display_name
+            except Exception as e:
+                print(f"Creator lookup skipped: {str(e)}")
 
         school_name = None
         school_response = supabase.table("schools").select("school_name").eq("id", school_id).limit(1).execute()
@@ -282,6 +301,14 @@ def get_invoices_by_school(school_id):
             student_info = student_map.get(row.get("student_id")) or {}
             item["student_name"] = student_info.get("student_name")
             item["student_std"] = student_info.get("std")
+            creator_id = str(row.get("created_by_user_id") or "").strip()
+            creator_text = str(row.get("created_by") or "").strip().lower()
+            item["created_by_username"] = (
+                creator_map.get(creator_id)
+                or creator_lookup_map.get(creator_text)
+                or row.get("created_by")
+                or "-"
+            )
             item["school_name"] = school_name
             enriched.append(item)
 
@@ -358,6 +385,7 @@ def create_invoice():
 
         invoice_number = _generate_sequential_invoice_no()
         utr_no = str(data.get("utr_no") or "").strip() or None
+        created_by_user_id = str(data.get("created_by_user_id") or data.get("user_id") or "").strip() or None
 
         normalized_items = []
         total = 0.0
@@ -384,7 +412,7 @@ def create_invoice():
         subtotal = round(total, 2)
         grand_total = round(subtotal + tax_amount, 2)
 
-        insert_response = supabase.table("invoices").insert({
+        invoice_payload = {
             "student_id": student_id,
             "school_id": school_id,
             "status": status,
@@ -395,7 +423,19 @@ def create_invoice():
             "tax_percent": tax_percent,
             "tax_amount": tax_amount,
             "total": grand_total
-        }).execute()
+        }
+        if created_by_user_id:
+            invoice_payload["created_by_user_id"] = created_by_user_id
+
+        try:
+            insert_response = supabase.table("invoices").insert(invoice_payload).execute()
+        except Exception as e:
+            error_text = str(e).lower()
+            if created_by_user_id and ("created_by_user_id" in error_text or "column" in error_text or "schema cache" in error_text):
+                invoice_payload.pop("created_by_user_id", None)
+                insert_response = supabase.table("invoices").insert(invoice_payload).execute()
+            else:
+                raise
 
         if not insert_response.data:
             return jsonify({"message": "Failed to create invoice"}), 500

@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS invoices (
     student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
     invoice_number TEXT UNIQUE,
+    created_by_user_id UUID REFERENCES users(id),
+    created_by TEXT,
     status TEXT DEFAULT 'Draft' CHECK (status IN ('Draft', 'Paid')),
     total NUMERIC DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),

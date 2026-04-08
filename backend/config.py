@@ -23,6 +23,7 @@ SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-change-in-production")
 
 # CORS Configuration - Support both localhost and production domains
 DEFAULT_CORS_ORIGINS = [
+    "*",
     "http://localhost:8000",
     "http://localhost:8080",
     "http://localhost:3000",
