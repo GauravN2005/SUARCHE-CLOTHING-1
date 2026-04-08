@@ -1240,7 +1240,8 @@ function exportTotalSaleXls() {
     const cashInvoices = paidInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online');
     const onlineInvoices = paidInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online');
 
-    let filesExported = 0;
+    const book = XLSX.utils.book_new();
+    let sheetsAdded = 0;
 
     // --- Cash Excel ---
     if (cashInvoices.length) {
@@ -1265,10 +1266,8 @@ function exportTotalSaleXls() {
         rows.push(['TOTAL', '', Number(grandTotal.toFixed(2)), '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
-        const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
-        XLSX.writeFile(book, `${schoolName}_cash_sale_${dateText}.xlsx`);
-        filesExported++;
+        sheetsAdded++;
     }
 
     // --- Online Excel ---
@@ -1295,16 +1294,15 @@ function exportTotalSaleXls() {
         rows.push(['TOTAL', '', Number(grandTotal.toFixed(2)), '', '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
-        const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
-        XLSX.writeFile(book, `${schoolName}_online_sale_${dateText}.xlsx`);
-        filesExported++;
+        sheetsAdded++;
     }
 
-    if (filesExported === 0) {
+    if (sheetsAdded === 0) {
         showToast('No invoices to export.', 'error');
     } else {
-        showToast(`${filesExported} file${filesExported > 1 ? 's' : ''} exported successfully.`);
+        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
+        showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
     }
 }
 
@@ -1317,70 +1315,6 @@ function formatProductColumnLabel(token) {
         .filter(Boolean)
         .map(part => part.charAt(0).toUpperCase() + part.slice(1))
         .join(' ');
-}
-
-function exportTotalSoldItemsXls() {
-    if (typeof XLSX === 'undefined') {
-        showToast('XLS export library not loaded.', 'error');
-        return;
-    }
-
-    if (!state.activeSchool?.id) {
-        showToast('Select a school first.', 'error');
-        return;
-    }
-
-    const url = `${API_BASE}/stocks/total-sold-report?school_id=${encodeURIComponent(state.activeSchool.id)}`;
-    fetch(url)
-        .then(async (res) => {
-            let data = {};
-            try {
-                data = await res.json();
-            } catch (e) {
-                data = {};
-            }
-            return { status: res.status, data };
-        })
-        .then(({ status, data }) => {
-            if (status < 200 || status >= 300 || !data?.success) {
-                showToast(data?.message || 'Failed to export total sold items', 'error');
-                return;
-            }
-
-            const columns = Array.isArray(data.columns) ? data.columns : [];
-            const rowsData = Array.isArray(data.rows) ? data.rows : [];
-
-            if (!columns.length) {
-                showToast('No products found in stock table for this school.', 'error');
-                return;
-            }
-
-            const rows = [
-                ['Standard', ...columns.map(formatProductColumnLabel), 'Total']
-            ];
-
-            for (let std = 1; std <= 10; std += 1) {
-                const rowObj = rowsData.find(r => String(r?.standard || '') === String(std)) || {};
-                const productValues = columns.map(col => Number(rowObj[col] || 0));
-                const total = Number(rowObj.total || productValues.reduce((sum, value) => sum + value, 0));
-                rows.push([`Standard ${std}`, ...productValues, total]);
-            }
-
-            const sheet = XLSX.utils.aoa_to_sheet(rows);
-            const book = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(book, sheet, 'Total Sold Items');
-
-            const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
-            const dateText = new Date().toISOString().slice(0, 10);
-            const fileName = `${schoolName}_total_sold_items_${dateText}.xlsx`;
-
-            XLSX.writeFile(book, fileName);
-            showToast('Total sold items XLS exported successfully.');
-        })
-        .catch((err) => {
-            console.error('exportTotalSoldItemsXls error', err);
-            showToast('Connection error while exporting total sold items', 'error');
-        });
 }
 
 function exportTotalRemainingStocksXls() {
