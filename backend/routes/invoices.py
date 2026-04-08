@@ -638,6 +638,93 @@ def update_invoice(invoice_id):
     except Exception as e:
         print(f"Update invoice error: {str(e)}")
 
+@invoices_bp.route("/invoices/<invoice_id>", methods=["DELETE"])
+def delete_invoice(invoice_id):
+    """Delete an invoice and restore stock quantities for all its items."""
+    try:
+        invoice_resp = supabase.table("invoices").select("*").eq("id", invoice_id).limit(1).execute()
+        if not invoice_resp.data:
+            return jsonify({"message": "Invoice not found"}), 404
+
+        invoice = invoice_resp.data[0]
+        school_id = invoice.get("school_id")
+        student_id = invoice.get("student_id")
+
+        items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()
+        invoice_items = items_resp.data or []
+
+        students_table = _resolve_students_table()
+        student = {}
+        if student_id and students_table:
+            student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
+            if student_resp.data:
+                student = student_resp.data[0]
+
+        stock_table = _resolve_stock_table()
+        baseline_stock_by_id = {}
+        increment_by_stock_id = {}
+
+        if stock_table and school_id and invoice_items:
+            try:
+                stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+                baseline_stock_by_id = {
+                    row.get("id"): int(row.get("stock") or 0)
+                    for row in stock_rows
+                    if row.get("id") is not None
+                }
+
+                for line in invoice_items:
+                    qty_to_return = int(line.get("quantity") or 0)
+                    if qty_to_return <= 0:
+                        continue
+
+                    matched_stock_id = _find_best_stock_row_id(
+                        stock_rows=stock_rows,
+                        item_name=line.get("item_name"),
+                        student_std=student.get("std"),
+                        student_gender=student.get("gender"),
+                        item_size=line.get("size"),
+                    )
+
+                    if matched_stock_id:
+                        increment_by_stock_id[matched_stock_id] = increment_by_stock_id.get(matched_stock_id, 0) + qty_to_return
+            except Exception as e:
+                print(f"Stock pre-match on invoice delete failed: {str(e)}")
+                traceback.print_exc()
+
+        if invoice_items:
+            supabase.table("invoice_items").delete().eq("invoice_id", invoice_id).execute()
+
+        supabase.table("invoices").delete().eq("id", invoice_id).execute()
+
+        if stock_table and increment_by_stock_id:
+            try:
+                for stock_id, qty_to_add in increment_by_stock_id.items():
+                    baseline_stock = int(baseline_stock_by_id.get(stock_id, 0))
+                    target_stock = baseline_stock + int(qty_to_add)
+
+                    current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).limit(1).execute()
+                    if not current_stock_resp.data:
+                        continue
+
+                    current_stock = int(current_stock_resp.data[0].get("stock") or 0)
+                    if current_stock != target_stock:
+                        supabase.table(stock_table).update({"stock": target_stock}).eq("id", stock_id).execute()
+            except Exception as e:
+                print(f"Stock reconcile on invoice delete failed: {str(e)}")
+                traceback.print_exc()
+
+        return jsonify({
+            "message": "Invoice deleted successfully and stock restored",
+            "invoice_id": invoice_id,
+            "restored_items": len(invoice_items),
+        }), 200
+
+    except Exception as e:
+        print(f"Delete invoice error: {str(e)}")
+        traceback.print_exc()
+        return jsonify({"message": f"Server error: {str(e)}"}), 500
+
 @invoices_bp.route("/invoices/<invoice_id>/return-item/<item_id>", methods=["POST"])
 def return_item(invoice_id, item_id):
     """Return a specific item from an invoice and update stock"""

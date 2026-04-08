@@ -45,11 +45,8 @@ def login():
         if not user.get("is_active", True):
             return jsonify({"message": "User account is inactive"}), 403
 
-        # Enforce strict role-based login:
-        # selected role must match the role assigned to this user in DB.
+        # Use role from DB as source of truth even if dropdown selection differs.
         stored_role = str(user.get("role", "worker") or "worker").strip().lower()
-        if stored_role != selected_role:
-            return jsonify({"message": f"This account is registered as {stored_role}. Please select {stored_role} role."}), 403
         
         return jsonify({
             "message": "Login successful",
@@ -58,7 +55,7 @@ def login():
                 "name": user.get("username"),
                 "username": user.get("username"),
                 "email": user.get("email"),
-                "role": user.get("role", "worker")
+                "role": stored_role
             }
         }), 200
         

@@ -1032,12 +1032,40 @@ function renderBillingStudentsTable(filterText = '') {
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
             <td class="text-right">
-                <button class="btn btn-icon-small btn-outline" style="color:var(--danger);" onclick="handleReturnInvoiceClick(event, '${inv.id}')" title="Return Items"><i class="ph ph-arrow-u-up-left"></i> Return</button>
+                <button class="btn btn-outline btn-sm" style="color:var(--danger);" onclick="handleReturnInvoiceClick(event, '${inv.id}')" title="Return Items"><i class="ph ph-arrow-u-up-left"></i> Return</button>
+                <button class="btn btn-outline btn-sm" style="color:var(--danger); border-color:var(--danger); margin-left:0.4rem;" onclick="deleteInvoice(event, '${inv.id}')" title="Delete this invoice and restore stock"><i class="ph ph-trash"></i> Delete</button>
             </td>
         `;
         tbody.appendChild(tr);
     });
 }
+
+window.deleteInvoice = function (event, invoiceId) {
+    if (event) event.stopPropagation();
+    if (!invoiceId) return;
+
+    const ok = window.confirm('Delete this invoice? All invoice items will be removed and stock will be restored.');
+    if (!ok) return;
+
+    fetch(`${API_BASE}/invoices/${invoiceId}`, {
+        method: 'DELETE',
+    })
+        .then(res => res.json().then(data => ({ status: res.status, data })))
+        .then(({ status, data }) => {
+            if (status >= 200 && status < 300) {
+                showToast(data?.message || 'Invoice deleted and stock restored successfully.');
+                fetchInvoices({ force: true }).finally(() => {
+                    if (state.activeSchool?.id) loadStocks();
+                });
+                return;
+            }
+            showToast(data?.message || 'Failed to delete invoice.', 'error');
+        })
+        .catch(err => {
+            console.error('deleteInvoice error', err);
+            showToast('Connection error while deleting invoice.', 'error');
+        });
+};
 
 function handleReturnInvoiceClick(e, invoiceId) {
     if (e) e.stopPropagation();
@@ -1429,8 +1457,11 @@ function renderInvoicesTable() {
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
             <td class="text-right">
-                <button class="btn btn-icon-small btn-outline" style="color:var(--success); border-color:var(--success);" onclick="markDraftInvoicePaid(event, '${inv.id}')" title="Mark this draft invoice as paid">
+                <button class="btn btn-outline btn-sm" style="color:var(--success); border-color:var(--success);" onclick="markDraftInvoicePaid(event, '${inv.id}')" title="Mark this draft invoice as paid">
                     <i class="ph ph-check-circle"></i> Mark as Paid
+                </button>
+                <button class="btn btn-outline btn-sm" style="color:var(--danger); border-color:var(--danger); margin-left:0.4rem;" onclick="deleteInvoice(event, '${inv.id}')" title="Delete this invoice and restore stock">
+                    <i class="ph ph-trash"></i> Delete
                 </button>
             </td>
         `;
@@ -1439,7 +1470,7 @@ function renderInvoicesTable() {
 
     if (!draftInvoices.length) {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td colspan="6" class="text-center text-muted">No draft bills found.</td>';
+        tr.innerHTML = '<td colspan="7" class="text-center text-muted">No draft bills found.</td>';
         tbody.appendChild(tr);
     }
 }
