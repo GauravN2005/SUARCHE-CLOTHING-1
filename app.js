@@ -1482,6 +1482,31 @@ function renderInvoicesTable() {
 }
 
 let studentCart = {};
+let addStudentPaymentMode = 'cash';
+
+function setAddStudentPaymentMode(mode) {
+    const normalized = String(mode || '').toLowerCase();
+    if (normalized !== 'cash' && normalized !== 'online') return;
+
+    addStudentPaymentMode = normalized;
+
+    const buttons = document.querySelectorAll('.add-student-payment-btn');
+    buttons.forEach(btn => {
+        if (btn.dataset.mode === normalized) btn.classList.add('active');
+        else btn.classList.remove('active');
+    });
+
+    const utrContainer = document.getElementById('add-student-utr-container');
+    const utrInput = document.getElementById('add-student-utr');
+    if (utrContainer) {
+        if (normalized === 'online') {
+            utrContainer.classList.remove('hidden');
+        } else {
+            utrContainer.classList.add('hidden');
+            if (utrInput) utrInput.value = '';
+        }
+    }
+}
 
 function renderStudentPOSItems(filterText = '') {
     const grid = document.getElementById('modal-pos-items-grid');
@@ -1687,18 +1712,60 @@ function openAddStudentModal() {
     const form = document.getElementById('add-student-form');
     if (form) form.reset();
 
+    setAddStudentPaymentMode('cash');
     studentCart = {};
     renderStudentPOSItems('');
     updateStudentCartUI();
     openModal('add-student-modal');
 }
 
-function handleAddStudent(e) {
-    e.preventDefault();
+function mapApiStudentToStateStudent(student, fallbackSerial = 1) {
+    return {
+        id: student.id,
+        sNo: student.sr_no || String(fallbackSerial),
+        std: student.std || '',
+        name: student.student_name || '',
+        phone: student.mobile_no || '',
+        parent: student.parent_name || '',
+        gender: student.gender || '',
+        house: student.house || '',
+        school_id: student.school_id,
+        uniform_data: student,
+    };
+}
+
+function buildInvoiceCartFromStudentCart() {
+    const cart = {};
+    const priceById = {};
+    const sizeById = {};
+
+    Object.keys(studentCart).forEach(k => {
+        const itemId = Number(k);
+        const item = state.posItems.find(i => i.id === itemId);
+        const entry = studentCart[itemId];
+        const qty = Number(entry?.qty) || 0;
+        if (!item || qty <= 0) return;
+
+        cart[itemId] = qty;
+        const size = String(entry?.size || '').trim();
+        if (size) sizeById[itemId] = size;
+        priceById[itemId] = getStudentItemUnitPrice(item, size);
+    });
+
+    return { cart, priceById, sizeById };
+}
+
+function submitAddStudent(generateInvoice = false) {
     if (!state.activeSchool?.id) return;
+
+    if (generateInvoice && !Object.keys(studentCart).length) {
+        showToast('Please select at least one item to generate invoice.', 'error');
+        return;
+    }
 
     const uniformItems = buildUniformItemsFromStudentCart();
     const uniformFields = buildUniformFieldsFromStudentCart();
+    const addStudentUtr = document.getElementById('add-student-utr')?.value?.trim() || '';
 
     const payload = {
         school_id: state.activeSchool.id,
@@ -1708,7 +1775,6 @@ function handleAddStudent(e) {
         house: document.getElementById('add-student-house')?.value?.trim() || '',
         parent_name: document.getElementById('add-student-parent')?.value?.trim() || '',
         mobile_no: document.getElementById('add-student-parent-phone')?.value?.trim() || '',
-        utr_no: document.getElementById('add-student-utr')?.value?.trim() || '',
         uniform_items: uniformItems,
         ...uniformFields,
     };
@@ -1720,13 +1786,67 @@ function handleAddStudent(e) {
     })
         .then(res => res.json())
         .then(data => {
-            if (data.message?.includes('successfully')) {
+            if (!data.message?.includes('successfully')) {
+                showToast(data.message || 'Failed to add student', 'error');
+                return;
+            }
+
+            const createdStudent = data?.data || null;
+            const mappedStudent = createdStudent
+                ? mapApiStudentToStateStudent(createdStudent, state.students.length + 1)
+                : null;
+
+            if (mappedStudent) {
+                const existingIdx = state.students.findIndex(s => String(s.id || '') === String(mappedStudent.id || ''));
+                if (existingIdx >= 0) state.students[existingIdx] = mappedStudent;
+                else state.students.unshift(mappedStudent);
+            }
+
+            if (!generateInvoice) {
                 closeModal('add-student-modal');
                 showToast('Student added successfully');
-                fetchStudents();
-            } else {
-                showToast(data.message || 'Failed to add student', 'error');
+                fetchStudents({ force: true });
+                return;
             }
+
+            if (!mappedStudent?.id) {
+                closeModal('add-student-modal');
+                showToast('Student added, but invoice generation failed: missing student ID.', 'error');
+                fetchStudents({ force: true });
+                return;
+            }
+
+            const invoicePaymentMode = addStudentPaymentMode || 'cash';
+            const invoiceUtr = invoicePaymentMode === 'online' ? addStudentUtr : '';
+            if (invoicePaymentMode === 'online' && !invoiceUtr) {
+                showToast('Please enter UTR number for online payment.', 'error');
+                return;
+            }
+
+            const invoiceCart = buildInvoiceCartFromStudentCart();
+            state.activeBillingStudent = mappedStudent;
+            persistActiveBillingStudentSession(mappedStudent.id);
+            state.cart = invoiceCart.cart;
+            state.billingPriceByItemId = invoiceCart.priceById;
+            state.billingSizeByItemId = invoiceCart.sizeById;
+            state.paymentMode = invoicePaymentMode;
+
+            persistInvoice('Paid', invoicePaymentMode, invoiceUtr).then(result => {
+                if (!result.ok) {
+                    closeModal('add-student-modal');
+                    showToast(result.message || 'Student added, but invoice generation failed.', 'error');
+                    fetchStudents({ force: true });
+                    return;
+                }
+
+                closeModal('add-student-modal');
+                showToast('Student added and invoice generated successfully.');
+                switchNav('billing-pos');
+                showPaperBill(String(result.invoiceId), 'Paid', invoicePaymentMode, invoiceUtr, result.invoiceNumber);
+                fetchStudents({ force: true });
+                fetchInvoices({ force: true });
+                loadStocks();
+            });
         })
         .catch(err => {
             console.error('handleAddStudent error', err);
@@ -1734,7 +1854,26 @@ function handleAddStudent(e) {
         });
 }
 
+function handleAddStudent(e) {
+    e.preventDefault();
+    submitAddStudent(false);
+}
+
+window.generateInvoiceFromAddStudent = function () {
+    submitAddStudent(true);
+};
+
 let currentEditStudentId = null;
+
+function normalizeGenderForSelect(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'male') return 'Boy';
+    if (raw === 'female') return 'Girl';
+    if (raw === 'boy') return 'Boy';
+    if (raw === 'girl') return 'Girl';
+    if (raw === 'other') return 'Other';
+    return '';
+}
 
 function editStudent(id) {
     const s = state.students.find(st => st.id === id);
@@ -1743,7 +1882,7 @@ function editStudent(id) {
     currentEditStudentId = id;
     document.getElementById('edit-student-name').value = s.name || '';
     document.getElementById('edit-student-class').value = s.std || '';
-    document.getElementById('edit-student-gender').value = s.gender || '';
+    document.getElementById('edit-student-gender').value = normalizeGenderForSelect(s.gender);
     document.getElementById('edit-student-parent').value = s.parent || '';
     document.getElementById('edit-student-parent-phone').value = s.phone || '';
     document.getElementById('edit-student-utr').value = s.utr_no || '';
@@ -1762,7 +1901,6 @@ function handleEditStudent(e) {
         gender: document.getElementById('edit-student-gender')?.value?.trim() || '',
         parent_name: document.getElementById('edit-student-parent')?.value?.trim() || '',
         mobile_no: document.getElementById('edit-student-parent-phone')?.value?.trim() || '',
-        utr_no: document.getElementById('edit-student-utr')?.value?.trim() || '',
     };
 
     fetch(`${API_BASE}/students/${currentEditStudentId}`, {

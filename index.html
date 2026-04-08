@@ -827,8 +827,8 @@
                     <label>Gender</label>
                     <select id="add-student-gender" required>
                         <option value="">Select Gender</option>
-                        <option value="Male">Male</option>
-                        <option value="Female">Female</option>
+                        <option value="Boy">Boy</option>
+                        <option value="Girl">Girl</option>
                         <option value="Other">Other</option>
                     </select>
                 </div>
@@ -856,6 +856,20 @@
                 </div>
 
                 <div class="form-group">
+                    <label>Payment Mode</label>
+                    <div class="payment-mode-buttons" style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                        <button type="button" class="payment-mode-btn add-student-payment-btn active" data-mode="cash" onclick="setAddStudentPaymentMode('cash')">
+                            <i class="ph ph-money"></i>
+                            Cash
+                        </button>
+                        <button type="button" class="payment-mode-btn add-student-payment-btn" data-mode="online" onclick="setAddStudentPaymentMode('online')">
+                            <i class="ph ph-credit-card"></i>
+                            Online
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group hidden" id="add-student-utr-container">
                     <label>UTR Number (Transaction Reference)</label>
                     <input type="text" id="add-student-utr" placeholder="Enter registration UTR if any">
                 </div>
@@ -891,6 +905,7 @@
 
                 <div class="modal-footer mt-4 flex-end gap-2">
                     <button type="button" class="btn btn-text" onclick="closeModal('add-student-modal')">Cancel</button>
+                    <button type="button" class="btn btn-outline" onclick="generateInvoiceFromAddStudent()">Add Student & Generate Invoice</button>
                     <button type="submit" class="btn btn-primary">Add Student</button>
                 </div>
             </form>
@@ -919,8 +934,8 @@
                     <label>Gender</label>
                     <select id="edit-student-gender" required>
                         <option value="">Select Gender</option>
-                        <option value="Male">Male</option>
-                        <option value="Female">Female</option>
+                        <option value="Boy">Boy</option>
+                        <option value="Girl">Girl</option>
                         <option value="Other">Other</option>
                     </select>
                 </div>

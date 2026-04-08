@@ -9,8 +9,9 @@ invoices_bp = Blueprint("invoices", __name__)
 supabase = get_supabase()
 
 # When True, stock is expected to be adjusted by DB triggers on invoice_items insert/delete.
-# Keep this enabled in production to avoid double stock updates.
-USE_DB_STOCK_TRIGGER = str(os.getenv("USE_DB_STOCK_TRIGGER", "true")).strip().lower() in [
+# Default is False because most local setups do not define those triggers.
+# Set USE_DB_STOCK_TRIGGER=true only if your DB is already handling stock movements.
+USE_DB_STOCK_TRIGGER = str(os.getenv("USE_DB_STOCK_TRIGGER", "false")).strip().lower() in [
     "1", "true", "yes", "on"
 ]
 
@@ -182,6 +183,39 @@ def _item_col_to_label(item_col):
     return item_col.replace("_", " ").title()
 
 
+def _find_best_stock_row_id(stock_rows, item_name, student_std, student_gender, item_size):
+    aliases = [_normalize_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_token(item_name), [item_name])]
+    std_token = _normalize_token(student_std)
+    gender_token = _normalize_gender(student_gender)
+    size_token = _normalize_token(item_size)
+
+    best_match_id = None
+    max_score = -1
+
+    for row in stock_rows:
+        row_item = _normalize_token(row.get("item") or row.get("Item") or "")
+        if row_item not in aliases:
+            continue
+
+        row_std = _normalize_token(row.get("standard") or row.get("Standard") or "")
+        row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
+        row_size = _normalize_token(row.get("size") or row.get("Size") or "")
+
+        score = 0
+        if std_token and row_std == std_token:
+            score += 8
+        if gender_token and row_gender == gender_token:
+            score += 4
+        if size_token and row_size == size_token:
+            score += 6
+
+        if score > max_score:
+            max_score = score
+            best_match_id = row.get("id")
+
+    return best_match_id
+
+
 def _build_lines_from_student_uniform(student_row):
     school_id = student_row.get("school_id")
     student_std = student_row.get("std")
@@ -285,25 +319,24 @@ def create_invoice():
     """
     try:
         data = request.get_json(silent=True) or {}
-        
+
         student_id = data.get("student_id")
         school_id = data.get("school_id")
         status = str(data.get("status") or "Draft").strip()
         payment_mode = str(data.get("payment_mode") or "cash").lower().strip()
         items = data.get("items") if isinstance(data.get("items"), list) else []
-        
-        # Validate payment mode
+
         if payment_mode not in ["cash", "online"]:
             payment_mode = "cash"
-        
+
         if not student_id:
             return jsonify({"message": "Student ID is required"}), 400
 
-        if not school_id:
-            students_table = _resolve_students_table()
-            if not students_table:
-                return jsonify({"message": "Students table not found in database"}), 500
+        students_table = _resolve_students_table()
+        if not students_table:
+            return jsonify({"message": "Students table not found in database"}), 500
 
+        if not school_id:
             student_response = supabase.table(students_table).select("school_id").eq("id", student_id).limit(1).execute()
             if not student_response.data:
                 return jsonify({"message": "Student not found"}), 404
@@ -311,11 +344,10 @@ def create_invoice():
 
         if not school_id:
             return jsonify({"message": "School ID is required"}), 400
-        
+
         if status not in ["Draft", "Paid"]:
             status = "Draft"
-        
-        # Generate sequential invoice number (e.g., INV-00001)
+
         invoice_number = _generate_sequential_invoice_no()
         utr_no = str(data.get("utr_no") or "").strip() or None
 
@@ -338,7 +370,7 @@ def create_invoice():
                 "unit_price": unit_price,
             })
             total += (quantity * unit_price)
-        
+
         tax_percent = float(data.get("tax_percent") or 0)
         tax_amount = float(data.get("tax_amount") or 0)
         subtotal = round(total, 2)
@@ -356,13 +388,46 @@ def create_invoice():
             "tax_amount": tax_amount,
             "total": grand_total
         }).execute()
-        
+
         if not insert_response.data:
             return jsonify({"message": "Failed to create invoice"}), 500
-        
+
         invoice = insert_response.data[0]
-        invoice_items_payload = []
+
         if normalized_items:
+            # Prepare stock matching before insert so baseline reflects pre-sale stock.
+            stock_table = _resolve_stock_table()
+            stock_rows = []
+            decrement_by_stock_id = {}
+            baseline_stock_by_id = {}
+
+            if stock_table:
+                try:
+                    student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
+                    student = student_resp.data[0] if student_resp.data else {}
+
+                    stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+                    baseline_stock_by_id = {
+                        row.get("id"): int(row.get("stock") or 0)
+                        for row in stock_rows
+                        if row.get("id") is not None
+                    }
+
+                    for line in normalized_items:
+                        best_match_id = _find_best_stock_row_id(
+                            stock_rows=stock_rows,
+                            item_name=line["item_name"],
+                            student_std=student.get("std"),
+                            student_gender=student.get("gender"),
+                            item_size=line.get("size"),
+                        )
+                        if best_match_id:
+                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + int(line["quantity"])
+                except Exception as e:
+                    print(f"Stock pre-match error: {str(e)}")
+                    traceback.print_exc()
+
+            invoice_items_payload = []
             for line in normalized_items:
                 invoice_items_payload.append({
                     "invoice_id": invoice.get("id"),
@@ -372,60 +437,24 @@ def create_invoice():
                     "unit_price": line["unit_price"],
                 })
             supabase.table("invoice_items").insert(invoice_items_payload).execute()
-            
-            # Decrement stock for each item sold only when DB triggers are not handling stock.
-            stock_table = _resolve_stock_table()
-            students_table = _resolve_students_table()
-            if (not USE_DB_STOCK_TRIGGER) and stock_table and students_table:
+
+            # Reconcile stock to expected post-sale value to avoid double updates.
+            if stock_table and decrement_by_stock_id:
                 try:
-                    student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
-                    student = student_resp.data[0] if student_resp.data else {}
-                    
-                    # Load stock rows ONCE to avoid N database queries
-                    stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                    
-                    # Aggregate decrements by stock row id so each row is updated once per invoice.
-                    decrement_by_stock_id = {}
-                    
-                    for line in normalized_items:
-                        # We use the same picking logic as _pick_price_for_item but to find the ID
-                        best_match_id = None
-                        max_score = -1
-                        
-                        aliases = [_normalize_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_token(line["item_name"]), [line["item_name"]])]
-                        std_token = _normalize_token(student.get("std"))
-                        gender_token = _normalize_gender(student.get("gender"))
-                        size_token = _normalize_token(line["size"])
-                        
-                        for row in stock_rows:
-                            row_item = _normalize_token(row.get("item") or row.get("Item") or "")
-                            if row_item not in aliases: continue
-                            
-                            row_std = _normalize_token(row.get("standard") or row.get("Standard") or "")
-                            row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
-                            row_size = _normalize_token(row.get("size") or row.get("Size") or "")
-                            
-                            score = 0
-                            if std_token and row_std == std_token: score += 8
-                            if gender_token and row_gender == gender_token: score += 4
-                            if size_token and row_size == size_token: score += 6
-                            
-                            if score > max_score:
-                                max_score = score
-                                best_match_id = row.get("id")
-                        
-                        if best_match_id:
-                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + int(line["quantity"])
-
                     for stock_id, qty_to_reduce in decrement_by_stock_id.items():
-                        current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).execute()
-                        if current_stock_resp.data:
-                            current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                            supabase.table(stock_table).update({"stock": max(0, current_stock - qty_to_reduce)}).eq("id", stock_id).execute()
-                except Exception as e:
-                    print(f"Stock decrement error: {str(e)}")
-                    traceback.print_exc()
+                        baseline_stock = int(baseline_stock_by_id.get(stock_id, 0))
+                        target_stock = max(0, baseline_stock - int(qty_to_reduce))
 
+                        current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).limit(1).execute()
+                        if not current_stock_resp.data:
+                            continue
+
+                        current_stock = int(current_stock_resp.data[0].get("stock") or 0)
+                        if current_stock != target_stock:
+                            supabase.table(stock_table).update({"stock": target_stock}).eq("id", stock_id).execute()
+                except Exception as e:
+                    print(f"Stock decrement reconcile error: {str(e)}")
+                    traceback.print_exc()
 
         response_items = [{
             "dress": line["item_name"],
@@ -439,7 +468,7 @@ def create_invoice():
             "data": [invoice],
             "invoice": {"items": response_items}
         }), 201
-        
+
     except Exception as e:
         print(f"Create invoice error: {str(e)}")
         traceback.print_exc()
@@ -589,48 +618,46 @@ def return_item(invoice_id, item_id):
             if student_resp.data:
                 student = student_resp.data[0]
 
-        # 3. Increment stock only when DB triggers are not handling stock.
+        # 3. Find stock row and capture baseline; reconciliation happens after delete.
         stock_table = _resolve_stock_table()
-        if (not USE_DB_STOCK_TRIGGER) and stock_table and school_id:
+        matched_stock_id = None
+        matched_stock_before = None
+        if stock_table and school_id:
             try:
                 stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                
-                best_match_id = None
-                max_score = -1
-                
-                aliases = [_normalize_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_token(item["item_name"]), [item["item_name"]])]
-                std_token = _normalize_token(student.get("std"))
-                gender_token = _normalize_gender(student.get("gender"))
-                size_token = _normalize_token(item["size"])
-                
-                for row in stock_rows:
-                    row_item = _normalize_token(row.get("item") or row.get("Item") or "")
-                    if row_item not in aliases: continue
-                    
-                    row_std = _normalize_token(row.get("standard") or row.get("Standard") or "")
-                    row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
-                    row_size = _normalize_token(row.get("size") or row.get("Size") or "")
-                    
-                    score = 0
-                    if std_token and row_std == std_token: score += 8
-                    if gender_token and row_gender == gender_token: score += 4
-                    if size_token and row_size == size_token: score += 6
-                    
-                    if score > max_score:
-                        max_score = score
-                        best_match_id = row.get("id")
-                
-                if best_match_id:
-                    current_stock_resp = supabase.table(stock_table).select("stock").eq("id", best_match_id).execute()
+
+                matched_stock_id = _find_best_stock_row_id(
+                    stock_rows=stock_rows,
+                    item_name=item.get("item_name"),
+                    student_std=student.get("std"),
+                    student_gender=student.get("gender"),
+                    item_size=item.get("size"),
+                )
+
+                if matched_stock_id:
+                    current_stock_resp = supabase.table(stock_table).select("stock").eq("id", matched_stock_id).limit(1).execute()
                     if current_stock_resp.data:
-                        current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                        supabase.table(stock_table).update({"stock": current_stock + quantity_to_return}).eq("id", best_match_id).execute()
+                        matched_stock_before = int(current_stock_resp.data[0].get("stock") or 0)
             except Exception as e:
-                print(f"Stock increment error: {str(e)}")
+                print(f"Stock match error: {str(e)}")
                 traceback.print_exc()
 
         # 4. Delete the invoice item
         supabase.table("invoice_items").delete().eq("id", item_id).execute()
+
+        # Reconcile increment so delete triggers and app logic never double-increment.
+        if stock_table and matched_stock_id and matched_stock_before is not None:
+            try:
+                target_stock = int(matched_stock_before) + int(quantity_to_return)
+                current_stock_resp = supabase.table(stock_table).select("stock").eq("id", matched_stock_id).limit(1).execute()
+                if current_stock_resp.data:
+                    current_stock = int(current_stock_resp.data[0].get("stock") or 0)
+                    # Force stock to expected post-return value to avoid drift/double updates.
+                    if current_stock != target_stock:
+                        supabase.table(stock_table).update({"stock": target_stock}).eq("id", matched_stock_id).execute()
+            except Exception as e:
+                print(f"Stock increment reconcile error: {str(e)}")
+                traceback.print_exc()
         
         # 5. Recalculate invoice total
         remaining_items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()

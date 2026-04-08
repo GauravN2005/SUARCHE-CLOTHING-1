@@ -141,7 +141,6 @@ def create_student():
             "house": house,
             "parent_name": parent_name,
             "mobile_no": mobile_no,
-            "utr_no": str(data.get("utr_no") or "").strip()
         }
 
         for col in ITEM_COLUMNS:
@@ -193,7 +192,7 @@ def update_student(student_id):
         
         # Build update payload with only provided fields
         update_payload = {}
-        for key in ["student_name", "std", "gender", "house", "parent_name", "mobile_no", "utr_no"]:
+        for key in ["student_name", "std", "gender", "house", "parent_name", "mobile_no"]:
             if key in data:
                 update_payload[key] = str(data.get(key) or "").strip()
 
