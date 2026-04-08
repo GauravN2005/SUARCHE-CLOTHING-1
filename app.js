@@ -1462,14 +1462,22 @@ function renderInvoicesTable() {
         const status = inv.status || 'Pending';
         const paymentMode = (inv.payment_mode || 'cash').toUpperCase();
         const statusCls = status === 'Paid' ? 'badge-success' : (status === 'Draft' ? 'badge-outline' : 'badge-warning');
+        let invoiceLabel = String(inv.invoice_number || '').trim();
+        if (!invoiceLabel) {
+            invoiceLabel = `INV-${String(inv.id || 'NA').split('-')[0].toUpperCase()}`;
+        }
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td class="font-medium">#INV-${inv.id || 'NA'}</td>
+            <td class="font-medium">#${invoiceLabel}</td>
             <td>${inv.student_name || '-'}</td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
-            <td class="text-right">-</td>
+            <td class="text-right">
+                <button class="btn btn-icon-small btn-outline" style="color:var(--success); border-color:var(--success);" onclick="markDraftInvoicePaid(event, '${inv.id}')" title="Mark this draft invoice as paid">
+                    <i class="ph ph-check-circle"></i> Mark as Paid
+                </button>
+            </td>
         `;
         tbody.appendChild(tr);
     });
@@ -1480,6 +1488,33 @@ function renderInvoicesTable() {
         tbody.appendChild(tr);
     }
 }
+
+window.markDraftInvoicePaid = function (event, invoiceId) {
+    if (event) event.stopPropagation();
+    if (!invoiceId) return;
+
+    fetch(`${API_BASE}/invoices/${invoiceId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Paid' }),
+    })
+        .then(res => res.json().then(data => ({ status: res.status, data })))
+        .then(({ status, data }) => {
+            if (status >= 200 && status < 300) {
+                showToast('Invoice marked as paid successfully.');
+                fetchInvoices({ force: true }).finally(() => {
+                    switchNav('billing');
+                    openGeneratedInvoice(String(invoiceId));
+                });
+                return;
+            }
+            showToast(data?.message || 'Failed to mark invoice as paid.', 'error');
+        })
+        .catch(err => {
+            console.error('markDraftInvoicePaid error', err);
+            showToast('Connection error while marking invoice as paid.', 'error');
+        });
+};
 
 let studentCart = {};
 let addStudentPaymentMode = 'cash';
