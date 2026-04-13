@@ -1289,9 +1289,19 @@ function exportTotalSaleXls() {
         return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
     };
 
+    const getInvoiceSaleDateLabel = (inv) => {
+        const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+        if (!rawDate) return '-';
+        const parsed = new Date(rawDate);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toLocaleDateString('en-IN');
+        }
+        return String(rawDate);
+    };
+
     // --- Cash Excel ---
     if (cashInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'User', 'Total Amount', 'Status', 'Payment Mode']];
+        const rows = [['Invoice ID', 'Student Name', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode']];
         let grandTotal = 0;
 
         cashInvoices.forEach(inv => {
@@ -1302,6 +1312,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
@@ -1310,7 +1321,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', Number(grandTotal.toFixed(2)), '', '']);
+        rows.push(['TOTAL', '', '', '', Number(grandTotal.toFixed(2)), '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
@@ -1319,7 +1330,7 @@ function exportTotalSaleXls() {
 
     // --- Online Excel ---
     if (onlineInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
+        const rows = [['Invoice ID', 'Student Name', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
         let grandTotal = 0;
 
         onlineInvoices.forEach(inv => {
@@ -1330,6 +1341,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
@@ -1339,7 +1351,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
+        rows.push(['TOTAL', '', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
