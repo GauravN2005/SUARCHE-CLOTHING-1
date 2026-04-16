@@ -1279,8 +1279,23 @@ function exportTotalSaleXls() {
     const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
     const dateText = new Date().toISOString().slice(0, 10);
 
-    const cashInvoices = paidInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online');
-    const onlineInvoices = paidInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online');
+    const getInvoiceSaleTimestamp = (inv) => {
+        const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+        if (!rawDate) return 0;
+        const parsed = new Date(rawDate);
+        return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+    };
+
+    const sortBySaleDate = (items) => {
+        return [...items].sort((a, b) => getInvoiceSaleTimestamp(a) - getInvoiceSaleTimestamp(b));
+    };
+
+    const cashInvoices = sortBySaleDate(
+        paidInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online')
+    );
+    const onlineInvoices = sortBySaleDate(
+        paidInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online')
+    );
 
     const book = XLSX.utils.book_new();
     let sheetsAdded = 0;
@@ -1299,9 +1314,13 @@ function exportTotalSaleXls() {
         return String(rawDate);
     };
 
+    const getInvoiceStudentStandardLabel = (inv) => {
+        return String(inv?.student_std || inv?.std || inv?.student_class || '-');
+    };
+
     // --- Cash Excel ---
     if (cashInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode']];
+        const rows = [['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode']];
         let grandTotal = 0;
 
         cashInvoices.forEach(inv => {
@@ -1312,6 +1331,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceStudentStandardLabel(inv),
                 getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
@@ -1321,7 +1341,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', '', Number(grandTotal.toFixed(2)), '', '']);
+        rows.push(['TOTAL', '', '', '', '', Number(grandTotal.toFixed(2)), '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
@@ -1330,7 +1350,7 @@ function exportTotalSaleXls() {
 
     // --- Online Excel ---
     if (onlineInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
+        const rows = [['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
         let grandTotal = 0;
 
         onlineInvoices.forEach(inv => {
@@ -1341,6 +1361,7 @@ function exportTotalSaleXls() {
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
+                getInvoiceStudentStandardLabel(inv),
                 getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
                 Number(amount.toFixed(2)),
@@ -1351,7 +1372,7 @@ function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
+        rows.push(['TOTAL', '', '', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
