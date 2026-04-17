@@ -39,11 +39,13 @@ const state = {
     lastStudentsFetchedAt: 0,
     lastInvoicesFetchedAt: 0,
     studentsCurrentPage: 1,
+    invoicesCurrentPage: 1,
 };
 
 let isInvoiceSubmitting = false;
 let pendingStudentFocusId = null;
 const STUDENTS_PER_PAGE = 50;
+const INVOICES_PER_PAGE = 20;
 
 const ITEM_ICON_BY_DB_FIELD = {
     shirt: 'ph-t-shirt',
@@ -684,6 +686,7 @@ function fetchInvoices(options = {}) {
     const force = Boolean(options.force);
     if (!state.activeSchool?.id) {
         state.invoices = [];
+        state.invoicesCurrentPage = 1;
         renderInvoicesTable();
         return Promise.resolve();
     }
@@ -698,6 +701,7 @@ function fetchInvoices(options = {}) {
         .then(res => res.json())
         .then(data => {
             state.invoices = Array.isArray(data?.data) ? data.data : [];
+            state.invoicesCurrentPage = 1;
             state.lastInvoicesFetchedAt = Date.now();
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
@@ -705,6 +709,7 @@ function fetchInvoices(options = {}) {
         .catch(err => {
             console.error('fetchInvoices error', err);
             state.invoices = [];
+            state.invoicesCurrentPage = 1;
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
         });
@@ -962,12 +967,17 @@ function getLatestPaidInvoiceByStudentId(studentId) {
     return related[0];
 }
 
-function renderBillingStudentsTable(filterText = '') {
+function renderBillingStudentsTable(filterText = '', resetPage = false) {
     const tbody = document.querySelector('#billing-invoices-table tbody');
     const table = document.getElementById('billing-invoices-table');
     const tableWrapper = table?.parentElement;
     const empty = document.getElementById('empty-billing-students');
+    const paginationControls = document.getElementById('billing-invoices-pagination');
     if (!tbody) return;
+
+    if (resetPage) {
+        state.invoicesCurrentPage = 1;
+    }
 
     const lower = String(filterText || '').toLowerCase();
     const filtered = state.invoices.filter(inv => {
@@ -1003,6 +1013,7 @@ function renderBillingStudentsTable(filterText = '') {
     if (!filtered.length) {
         if (empty) empty.classList.remove('hidden');
         if (table) table.classList.add('hidden');
+        if (paginationControls) paginationControls.style.display = 'none';
         return;
     }
 
@@ -1010,7 +1021,24 @@ function renderBillingStudentsTable(filterText = '') {
     if (table) table.classList.remove('hidden');
     if (tableWrapper) tableWrapper.classList.remove('hidden');
 
-    filtered.forEach(inv => {
+    const totalPages = Math.ceil(filtered.length / INVOICES_PER_PAGE) || 1;
+    if (state.invoicesCurrentPage > totalPages) state.invoicesCurrentPage = totalPages;
+    if (state.invoicesCurrentPage < 1) state.invoicesCurrentPage = 1;
+
+    const startIndex = (state.invoicesCurrentPage - 1) * INVOICES_PER_PAGE;
+    const endIndex = Math.min(startIndex + INVOICES_PER_PAGE, filtered.length);
+    const paginated = filtered.slice(startIndex, endIndex);
+
+    const pageInfo = document.getElementById('billing-invoices-page-info');
+    const btnPrev = document.getElementById('btn-prev-billing-invoices-page');
+    const btnNext = document.getElementById('btn-next-billing-invoices-page');
+
+    if (pageInfo) pageInfo.textContent = `Page ${state.invoicesCurrentPage} of ${totalPages}`;
+    if (btnPrev) btnPrev.disabled = state.invoicesCurrentPage === 1;
+    if (btnNext) btnNext.disabled = state.invoicesCurrentPage === totalPages;
+    if (paginationControls) paginationControls.style.display = totalPages > 1 ? 'flex' : 'none';
+
+    paginated.forEach(inv => {
         const amount = Number(inv.total ?? inv.amount ?? 0);
         const status = inv.status || 'Pending';
         const paymentMode = (inv.payment_mode || 'cash').toUpperCase();
@@ -1038,6 +1066,11 @@ function renderBillingStudentsTable(filterText = '') {
         `;
         tbody.appendChild(tr);
     });
+}
+
+function changeInvoicesPage(delta) {
+    state.invoicesCurrentPage += delta;
+    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', false);
 }
 
 window.deleteInvoice = function (event, invoiceId) {
@@ -2772,6 +2805,7 @@ function clearAllFrontendCache() {
     state.billingSizeByItemId = {};
     state.activeUploadedFileId = null;
     state.selectedStudentIds = new Set();
+    state.invoicesCurrentPage = 1;
 
     // Clear any global variables with cached data
     if (typeof studentCart !== 'undefined') {
@@ -2808,7 +2842,7 @@ function initApp() {
     });
 
     document.getElementById('search-student')?.addEventListener('input', debounce((e) => renderStudentsTable(e.target.value || '', true)));
-    document.getElementById('search-billing-student')?.addEventListener('input', debounce((e) => renderBillingStudentsTable(e.target.value || '')));
+    document.getElementById('search-billing-student')?.addEventListener('input', debounce((e) => renderBillingStudentsTable(e.target.value || '', true)));
     document.getElementById('search-items')?.addEventListener('input', debounce((e) => renderPOSItems(e.target.value || '')));
     document.getElementById('search-items-student')?.addEventListener('input', debounce((e) => renderStudentPOSItems(e.target.value || '')));
 

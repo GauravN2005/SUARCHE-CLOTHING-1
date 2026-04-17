@@ -598,6 +598,16 @@
                             <p>No invoices are available for this school.</p>
                         </div>
                     </div>
+
+                    <div id="billing-invoices-pagination" class="pagination-controls mb-4" style="display: none;">
+                        <button id="btn-prev-billing-invoices-page" class="btn btn-outline btn-sm" onclick="changeInvoicesPage(-1)">
+                            <i class="ph ph-caret-left"></i> Previous
+                        </button>
+                        <span id="billing-invoices-page-info" class="text-sm font-medium">Page 1 of 1</span>
+                        <button id="btn-next-billing-invoices-page" class="btn btn-outline btn-sm" onclick="changeInvoicesPage(1)">
+                            Next <i class="ph ph-caret-right"></i>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Sub-View: POS Billing (PAGE 7, 8, 9) -->

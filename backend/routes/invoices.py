@@ -131,6 +131,11 @@ def _normalize_gender(value):
     return ""
 
 
+def _chunked(values, size=200):
+    for i in range(0, len(values), size):
+        yield values[i:i + size]
+
+
 def _load_stock_rows_for_school(stock_table, school_id):
     try:
         return supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
@@ -258,7 +263,7 @@ def get_invoices_by_school(school_id):
             print(f"Invoices table lookup skipped: {str(e)}")
             invoices = []
 
-        student_ids = [row.get("student_id") for row in invoices if row.get("student_id")]
+        student_ids = [str(row.get("student_id") or "").strip() for row in invoices if row.get("student_id")]
         creator_user_ids = [row.get("created_by_user_id") for row in invoices if row.get("created_by_user_id")]
         creator_texts = [str(row.get("created_by") or "").strip().lower() for row in invoices if str(row.get("created_by") or "").strip()]
         student_map = {}
@@ -266,13 +271,21 @@ def get_invoices_by_school(school_id):
         creator_lookup_map = {}
         students_table = _resolve_students_table()
         if student_ids and students_table:
-            students_response = supabase.table(students_table).select("id, student_name, std").in_("id", student_ids).execute()
+            # PostgREST can reject very large IN filters; fetch students in batches.
+            unique_student_ids = list(dict.fromkeys(student_ids))
+            student_rows = []
+            for student_chunk in _chunked(unique_student_ids, 200):
+                if not student_chunk:
+                    continue
+                students_response = supabase.table(students_table).select("id, student_name, std").in_("id", student_chunk).execute()
+                student_rows.extend(students_response.data or [])
+
             student_map = {
-                row.get("id"): {
+                str(row.get("id") or ""): {
                     "student_name": row.get("student_name"),
                     "std": row.get("std"),
                 }
-                for row in (students_response.data or [])
+                for row in student_rows
             }
 
         if creator_user_ids or creator_texts:
@@ -298,7 +311,7 @@ def get_invoices_by_school(school_id):
         enriched = []
         for row in invoices:
             item = dict(row)
-            student_info = student_map.get(row.get("student_id")) or {}
+            student_info = student_map.get(str(row.get("student_id") or "").strip()) or {}
             item["student_name"] = student_info.get("student_name")
             item["student_std"] = student_info.get("std")
             creator_id = str(row.get("created_by_user_id") or "").strip()

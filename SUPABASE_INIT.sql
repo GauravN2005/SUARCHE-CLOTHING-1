@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS schools (
 
 CREATE INDEX IF NOT EXISTS idx_schools_name ON schools(school_name);
 
--- ============================================
+-- =======================
 -- 3. UNIFORM_PRICES TABLE (Product Catalog)
 -- ============================================
 CREATE TABLE IF NOT EXISTS uniform_prices (
