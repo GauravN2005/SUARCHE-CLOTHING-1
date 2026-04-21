@@ -190,21 +190,6 @@ function showToast(msg, type = 'success') {
     const toast = document.getElementById('toast');
     const text = document.getElementById('toast-message');
     if (!toast || !text) return;
-
-
-    function togglePasswordVisibility(inputId, btn) {
-        const input = document.getElementById(inputId);
-        if (!input || !btn) return;
-
-        const isHidden = input.type === 'password';
-        input.type = isHidden ? 'text' : 'password';
-
-        const icon = btn.querySelector('i');
-        if (icon) {
-            icon.className = `ph ${isHidden ? 'ph-eye-slash' : 'ph-eye'}`;
-        }
-        btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
-    }
     text.textContent = msg;
     toast.style.background = type === 'error' ? 'var(--danger)' : 'var(--bg-card)';
     toast.classList.remove('hidden');
@@ -214,6 +199,20 @@ function showToast(msg, type = 'success') {
         toast.classList.remove('show');
         setTimeout(() => toast.classList.add('hidden'), 300);
     }, 2500);
+}
+
+function togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input || !btn) return;
+
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+
+    const icon = btn.querySelector('i');
+    if (icon) {
+        icon.className = `ph ${isHidden ? 'ph-eye-slash' : 'ph-eye'}`;
+    }
+    btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
 }
 
 function openModal(id) {
@@ -268,6 +267,16 @@ function showView(viewId) {
 
 function showRegisterModal() {
     openModal('register-modal');
+}
+
+function showChangePasswordModal() {
+    if (!state.user?.id && !state.user?.email) {
+        showToast('Please login first.', 'error');
+        return;
+    }
+
+    document.getElementById('change-password-form')?.reset();
+    openModal('change-password-modal');
 }
 
 function isAdminUser() {
@@ -807,6 +816,50 @@ function logout() {
     persistActiveBillingStudentSession('');
     clearPersistedSession();
     showView('view-login');
+}
+
+function handleChangePassword(e) {
+    e.preventDefault();
+
+    const currentPassword = String(document.getElementById('current-password')?.value || '').trim();
+    const newPassword = String(document.getElementById('new-password')?.value || '').trim();
+    const confirmPassword = String(document.getElementById('confirm-new-password')?.value || '').trim();
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+        showToast('All password fields are required.', 'error');
+        return;
+    }
+
+    if (newPassword !== confirmPassword) {
+        showToast('New passwords do not match.', 'error');
+        return;
+    }
+
+    fetch(`${API_BASE}/change-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            user_id: state.user?.id,
+            email: state.user?.email,
+            current_password: currentPassword,
+            new_password: newPassword,
+        }),
+    })
+        .then(res => res.json().then(data => ({ status: res.status, data })))
+        .then(({ status, data }) => {
+            if (status >= 200 && status < 300) {
+                showToast(data?.message || 'Password updated successfully');
+                closeModal('change-password-modal');
+                document.getElementById('change-password-form')?.reset();
+                return;
+            }
+
+            showToast(data?.message || 'Failed to update password', 'error');
+        })
+        .catch(err => {
+            console.error('handleChangePassword error', err);
+            showToast('Connection error while updating password', 'error');
+        });
 }
 
 function getStudentsInWorkOrder() {
@@ -2828,6 +2881,7 @@ function initApp() {
 
     document.getElementById('login-form')?.addEventListener('submit', handleLogin);
     document.getElementById('register-form')?.addEventListener('submit', handleRegister);
+    document.getElementById('change-password-form')?.addEventListener('submit', handleChangePassword);
     document.getElementById('add-school-form')?.addEventListener('submit', handleAddSchool);
     document.getElementById('add-student-form')?.addEventListener('submit', handleAddStudent);
     document.getElementById('edit-student-form')?.addEventListener('submit', handleEditStudent);

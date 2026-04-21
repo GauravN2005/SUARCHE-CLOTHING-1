@@ -10,6 +10,20 @@ def hash_password(password):
     """Hash password using SHA256 (simple version - use bcrypt in production)"""
     return hashlib.sha256(password.encode()).hexdigest()
 
+
+def _find_user_by_identifier(user_id=None, email=None):
+    if user_id:
+        response = supabase.table("users").select("*").eq("id", user_id).limit(1).execute()
+        if response.data:
+            return response.data[0]
+
+    if email:
+        response = supabase.table("users").select("*").eq("email", email).limit(1).execute()
+        if response.data:
+            return response.data[0]
+
+    return None
+
 @auth_bp.route("/login", methods=["POST"])
 def login():
     """
@@ -119,4 +133,47 @@ def register():
         
     except Exception as e:
         print(f"Register error: {str(e)}")
+        return jsonify({"message": f"Server error: {str(e)}"}), 500
+
+
+@auth_bp.route("/change-password", methods=["POST"])
+def change_password():
+    """
+    Change password for a registered user.
+    Expected payload: { user_id, email, current_password, new_password }
+    """
+    try:
+        data = request.get_json() or {}
+        user_id = str(data.get("user_id") or "").strip()
+        email = str(data.get("email") or "").strip()
+        current_password = str(data.get("current_password") or "").strip()
+        new_password = str(data.get("new_password") or "").strip()
+
+        if not (user_id or email):
+            return jsonify({"message": "User identification is required"}), 400
+
+        if not current_password or not new_password:
+            return jsonify({"message": "Current password and new password are required"}), 400
+
+        if len(new_password) < 6:
+            return jsonify({"message": "New password must be at least 6 characters long"}), 400
+
+        user = _find_user_by_identifier(user_id=user_id, email=email)
+        if not user:
+            return jsonify({"message": "User not found"}), 404
+
+        if user.get("password_hash") != hash_password(current_password):
+            return jsonify({"message": "Current password is incorrect"}), 401
+
+        update_response = supabase.table("users").update({
+            "password_hash": hash_password(new_password)
+        }).eq("id", user.get("id")).execute()
+
+        if not update_response.data:
+            return jsonify({"message": "Failed to update password"}), 500
+
+        return jsonify({"message": "Password updated successfully"}), 200
+
+    except Exception as e:
+        print(f"Change password error: {str(e)}")
         return jsonify({"message": f"Server error: {str(e)}"}), 500
