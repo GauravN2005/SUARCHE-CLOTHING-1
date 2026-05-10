@@ -75,6 +75,8 @@ const ITEM_IMAGE_MAP = {
     'girl shirt': 'img/girl_shirt.png',
     'boy shirt': 'img/boy_shirt.png',
     'pina': 'img/pina.png',
+    'skirt': 'img/skirt.png',
+    'blazer': 'img/blazer.png',
     'tie': 'img/Tie.png',
     'belt': 'img/Belt.png',
     'socks': 'img/socks.png',
@@ -450,6 +452,14 @@ function normalizeCatalogItem(item, index) {
 
     let iconClass = ITEM_ICON_BY_DB_FIELD[dbField] || 'ph-package';
 
+    // Use the exact PNG assets for these items so the product cards match the images in /img.
+    if (dbField === 'skirt' || itemName.toLowerCase().includes('skirt')) {
+        iconClass = 'img/skirt.png';
+    }
+    if (dbField === 'blazer' || itemName.toLowerCase().includes('blazer')) {
+        iconClass = 'img/blazer.png';
+    }
+
     // Girl Shirt gets dress icon
     if (itemName.toLowerCase().includes('girl') && dbField === 'shirt') {
         iconClass = 'ph-dress';
@@ -477,11 +487,19 @@ function normalizeCatalogItem(item, index) {
 
 function renderProductIconMarkup(item) {
     const itemName = String(item?.name || '').trim().toLowerCase();
+    const itemDbField = String(item?.dbField || item?.db_field || '').trim().toLowerCase();
+
+    if (itemName === 'blazer' || itemDbField === 'blazer') {
+        return `<img class="product-image-icon" src="/img/blazer.png" alt="Blazer icon">`;
+    }
+    if (itemName === 'skirt' || itemDbField === 'skirt') {
+        return `<img class="product-image-icon" src="/img/skirt.png" alt="Skirt icon">`;
+    }
 
     // First priority: Check ITEM_IMAGE_MAP for exact name match
     const mappedImage = ITEM_IMAGE_MAP[itemName];
     if (mappedImage) {
-        return `<img class="product-image-icon" src="${mappedImage}" alt="${String(item?.name || 'Product')} icon">`;
+        return `<img class="product-image-icon" src="/${mappedImage.replace(/^\/+/, '')}" alt="${String(item?.name || 'Product')} icon">`;
     }
 
     // Second priority: Check if item has an img field
@@ -1101,6 +1119,9 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
         tr.style.cursor = 'pointer';
         tr.title = 'Click to view invoice';
         tr.onclick = () => openGeneratedInvoice(String(inv.id || ''));
+        const invDate = inv?.created_at ? new Date(inv.created_at) : null;
+        const invDateText = invDate ? invDate.toLocaleDateString('en-IN') : '-';
+
         tr.innerHTML = `
             <td class="font-medium">${(() => {
                 let num = String(inv.invoice_number || `INV-${String(inv.id || 'NA').split('-')[0].toUpperCase()}`);
@@ -1109,6 +1130,7 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
             })()}</td>
             <td>${inv.student_name || '-'}</td>
             <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
+            <td>${invDateText}</td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
@@ -1347,14 +1369,31 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
     openModal('bill-draft-modal');
 }
 
-function exportTotalSaleXls() {
+async function exportTotalSaleXls() {
     if (typeof XLSX === 'undefined') {
         showToast('XLS export library not loaded.', 'error');
         return;
     }
 
-    const paidInvoices = state.invoices.filter(inv =>
-        String(inv?.status || '').toLowerCase() === 'paid'
+    if (!state.activeSchool?.id) {
+        showToast('Select a school first.', 'error');
+        return;
+    }
+
+    let invoiceSource = Array.isArray(state.invoices) ? state.invoices : [];
+
+    try {
+        const response = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
+        const payload = await response.json();
+        if (Array.isArray(payload?.data)) {
+            invoiceSource = payload.data;
+        }
+    } catch (error) {
+        console.warn('Falling back to cached invoice list for export', error);
+    }
+
+    const paidInvoices = invoiceSource.filter(inv =>
+        String(inv?.status || '').trim().toLowerCase() === 'paid'
     );
 
     if (!paidInvoices.length) {
@@ -1482,6 +1521,283 @@ function formatProductColumnLabel(token) {
         .filter(Boolean)
         .map(part => part.charAt(0).toUpperCase() + part.slice(1))
         .join(' ');
+}
+
+async function exportArticleSalesByStandardXls() {
+    if (typeof XLSX === 'undefined') {
+        showToast('XLS export library not loaded.', 'error');
+        return;
+    }
+
+    if (!state.activeSchool?.id) {
+        showToast('Select a school first.', 'error');
+        return;
+    }
+
+    try {
+        // Fetch all invoices from the API
+        const invoicesResponse = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
+        const invoicesPayload = await invoicesResponse.json();
+        const allInvoices = Array.isArray(invoicesPayload?.data) ? invoicesPayload.data : [];
+
+        // Filter to paid invoices only
+        const paidInvoices = allInvoices.filter(inv => 
+            String(inv?.status || '').trim().toLowerCase() === 'paid'
+        );
+
+        if (!paidInvoices.length) {
+            showToast('No paid invoices found to export.', 'error');
+            return;
+        }
+
+        // Collect all invoice IDs and fetch item details
+        const invoiceIds = paidInvoices.map(inv => inv.id);
+        const articleData = {}; // { article: { std: quantity, ... }, ... }
+        const allStandards = new Set();
+
+        // Fetch details for each invoice to get items and student standard
+        const itemFetchPromises = [];
+        for (const inv of paidInvoices) {
+            const studentStd = String(inv?.student_std || inv?.std || '').trim();
+            if (studentStd) allStandards.add(studentStd);
+
+            // Fetch invoice items via the details endpoint
+            itemFetchPromises.push(
+                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
+                    .then(res => res.json())
+                    .then(data => {
+                        const items = Array.isArray(data?.items) ? data.items : [];
+                        return { items, studentStd };
+                    })
+                    .catch(() => ({ items: [], studentStd }))
+            );
+        }
+
+        const itemResults = await Promise.all(itemFetchPromises);
+
+        // Build the pivot table data
+        itemResults.forEach(result => {
+            const { items, studentStd } = result;
+            items.forEach(item => {
+                const itemName = String(item?.item_name || item?.dress || '').trim().toLowerCase();
+                const quantity = Number(item?.quantity || 0);
+
+                if (!itemName || quantity <= 0) return;
+
+                if (!articleData[itemName]) {
+                    articleData[itemName] = {};
+                }
+                articleData[itemName][studentStd] = (articleData[itemName][studentStd] || 0) + quantity;
+            });
+        });
+
+        if (!Object.keys(articleData).length) {
+            showToast('No article sales found in paid invoices.', 'error');
+            return;
+        }
+
+        // Sort standards numerically if they are numbers
+        const sortedStandards = Array.from(allStandards).sort((a, b) => {
+            const aNum = parseInt(a);
+            const bNum = parseInt(b);
+            if (!isNaN(aNum) && !isNaN(bNum)) return aNum - bNum;
+            return String(a).localeCompare(String(b));
+        });
+
+        // Build the Excel sheet
+        const rows = [['Article', ...sortedStandards, 'Total']];
+        let grandTotal = 0;
+
+        Object.keys(articleData)
+            .sort()
+            .forEach(articleName => {
+                const displayName = formatProductColumnLabel(articleName);
+                const stdQuantities = [];
+                let articleTotal = 0;
+
+                sortedStandards.forEach(std => {
+                    const qty = articleData[articleName][std] || 0;
+                    stdQuantities.push(Number(qty));
+                    articleTotal += qty;
+                });
+
+                grandTotal += articleTotal;
+                rows.push([displayName, ...stdQuantities, Number(articleTotal)]);
+            });
+
+        // Add totals row
+        rows.push(['TOTAL', ...sortedStandards.map(std => {
+            let stdTotal = 0;
+            Object.values(articleData).forEach(articlesStdMap => {
+                stdTotal += articlesStdMap[std] || 0;
+            });
+            return Number(stdTotal);
+        }), Number(grandTotal)]);
+
+        const sheet = XLSX.utils.aoa_to_sheet(rows);
+        
+        // Format header row (bold-like styling with background)
+        const headerRange = XLSX.utils.decode_range(sheet['!ref']);
+        for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
+            const cellRef = XLSX.utils.encode_cell({ r: 0, c: col });
+            if (sheet[cellRef]) {
+                sheet[cellRef].s = { alignment: { horizontal: 'center' }, font: { bold: true }, fill: { fgColor: { rgb: 'FFD3D3D3' } } };
+            }
+        }
+
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, sheet, 'Article Sales by Standard');
+
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        const fileName = `${schoolName}_article_sales_by_standard_${dateText}.xlsx`;
+
+        XLSX.writeFile(book, fileName);
+        showToast('Article sales by standard XLS exported successfully.');
+    } catch (err) {
+        console.error('exportArticleSalesByStandardXls error', err);
+        showToast('Error exporting article sales report', 'error');
+    }
+}
+
+async function exportArticleSalesBySize() {
+    if (typeof XLSX === 'undefined') {
+        showToast('XLS export library not loaded.', 'error');
+        return;
+    }
+
+    if (!state.activeSchool?.id) {
+        showToast('Select a school first.', 'error');
+        return;
+    }
+
+    try {
+        // Fetch all invoices from the API
+        const invoicesResponse = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
+        const invoicesPayload = await invoicesResponse.json();
+        const allInvoices = Array.isArray(invoicesPayload?.data) ? invoicesPayload.data : [];
+
+        // Filter to paid invoices only
+        const paidInvoices = allInvoices.filter(inv => 
+            String(inv?.status || '').trim().toLowerCase() === 'paid'
+        );
+
+        if (!paidInvoices.length) {
+            showToast('No paid invoices found to export.', 'error');
+            return;
+        }
+
+        // Fetch item details for each invoice with student info
+        const itemFetchPromises = [];
+        const studentDataMap = {}; // { studentId: { name, items: [...] }, ... }
+        const allArticles = new Set();
+
+        for (const inv of paidInvoices) {
+            const studentId = String(inv?.student_id || '').trim();
+            const studentName = String(inv?.student_name || '-').trim();
+            
+            itemFetchPromises.push(
+                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
+                    .then(res => res.json())
+                    .then(data => {
+                        const items = Array.isArray(data?.items) ? data.items : [];
+                        items.forEach(item => {
+                            const itemName = String(item?.item_name || item?.dress || '').trim().toLowerCase();
+                            if (itemName) allArticles.add(itemName);
+                        });
+                        return { studentId, studentName, items };
+                    })
+                    .catch(() => ({ studentId, studentName, items: [] }))
+            );
+        }
+
+        const itemResults = await Promise.all(itemFetchPromises);
+
+        // Group items by student
+        itemResults.forEach(result => {
+            const { studentId, studentName, items } = result;
+            if (!studentDataMap[studentId]) {
+                studentDataMap[studentId] = { name: studentName, itemsByArticle: {} };
+            }
+            items.forEach(item => {
+                const itemName = String(item?.item_name || item?.dress || '').trim().toLowerCase();
+                const qty = Number(item?.quantity || 0);
+                const size = String(item?.size || '-').trim();
+                if (itemName && qty > 0) {
+                    if (!studentDataMap[studentId].itemsByArticle[itemName]) {
+                        studentDataMap[studentId].itemsByArticle[itemName] = { qty: 0, size: '' };
+                    }
+                    studentDataMap[studentId].itemsByArticle[itemName].qty = qty;
+                    studentDataMap[studentId].itemsByArticle[itemName].size = size;
+                }
+            });
+        });
+
+        if (!Object.keys(studentDataMap).length) {
+            showToast('No article sales found in paid invoices.', 'error');
+            return;
+        }
+
+        // Sort articles alphabetically
+        const sortedArticles = Array.from(allArticles).sort();
+
+        // Build header row: Student Name, then Article/Qty/Size columns
+        const headerRow = ['Roll No', 'Student Name'];
+        sortedArticles.forEach(article => {
+            const displayName = formatProductColumnLabel(article);
+            headerRow.push(`${displayName} Qty`);
+            headerRow.push(`${displayName} Size`);
+        });
+
+        const rows = [headerRow];
+        let rollNo = 1;
+
+        // Build data rows
+        Object.keys(studentDataMap)
+            .sort()
+            .forEach(studentId => {
+                const studentData = studentDataMap[studentId];
+                const row = [Number(rollNo), studentData.name];
+
+                sortedArticles.forEach(article => {
+                    const itemData = studentData.itemsByArticle[article];
+                    if (itemData) {
+                        row.push(Number(itemData.qty));
+                        row.push(String(itemData.size));
+                    } else {
+                        row.push(0);
+                        row.push('-');
+                    }
+                });
+
+                rows.push(row);
+                rollNo++;
+            });
+
+        const sheet = XLSX.utils.aoa_to_sheet(rows);
+        
+        // Format header row with blue background
+        const headerRange = XLSX.utils.decode_range(sheet['!ref']);
+        for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
+            const cellRef = XLSX.utils.encode_cell({ r: 0, c: col });
+            if (sheet[cellRef]) {
+                sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true, color: { rgb: 'FFFFFFFF' } }, fill: { fgColor: { rgb: 'FF4472C4' } } };
+            }
+        }
+
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, sheet, 'Student Uniform Sales');
+
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        const fileName = `${schoolName}_student_uniform_sales_${dateText}.xlsx`;
+
+        XLSX.writeFile(book, fileName);
+        showToast('Student uniform sales XLS exported successfully.');
+    } catch (err) {
+        console.error('exportArticleSalesBySize error', err);
+        showToast('Error exporting article sales by size report', 'error');
+    }
 }
 
 function exportTotalRemainingStocksXls() {
@@ -2235,11 +2551,20 @@ function renderPOSItems(filterText = '') {
         const unitPrice = getBillingUnitPrice(item.id);
         const card = document.createElement('div');
         card.className = 'product-card';
+        const sizes = item.sizes?.length ? item.sizes : ['XS', 'S', 'M', 'L', 'XL'];
+        const options = sizes.map(s => `<option value="${s}">${s}</option>`).join('');
+
         card.innerHTML = `
             <div class="product-image">${renderProductIconMarkup(item)}</div>
             <div class="product-info">
                 <div class="product-title">${item.name}</div>
                 <div class="product-price">${unitPrice > 0 ? `₹${unitPrice}` : 'Price from DB'}</div>
+                <div class="size-select-container mt-2">
+                    <select class="size-select" onchange="updateItemSize(${item.id}, this.value)">
+                        <option value="">Size</option>
+                        ${options}
+                    </select>
+                </div>
                 <div class="qty-controls mt-2">
                     <button class="qty-btn" onclick="updateItemQty(${item.id}, -1)"><i class="ph ph-minus"></i></button>
                     <span class="qty-display">${qty}</span>
@@ -2248,6 +2573,8 @@ function renderPOSItems(filterText = '') {
             </div>
         `;
         grid.appendChild(card);
+        const select = card.querySelector('.size-select');
+        if (select && state.billingSizeByItemId[item.id]) select.value = state.billingSizeByItemId[item.id];
     });
 }
 
@@ -2271,6 +2598,25 @@ function updateItemQty(itemId, change) {
                 }
             }
         }
+    }
+
+    renderPOSItems(document.getElementById('search-items')?.value || '');
+    updateCartUI();
+}
+
+function updateItemSize(itemId, size) {
+    const normalized = String(size || '').trim();
+    if (!normalized) {
+        delete state.billingSizeByItemId[itemId];
+    } else {
+        state.billingSizeByItemId[itemId] = normalized;
+    }
+
+    // Recompute unit price for this item based on selected size and active student
+    const item = state.posItems.find(i => i.id === itemId);
+    if (item) {
+        const resolved = getBillingStudentUnitPrice(item, normalized || '');
+        if (resolved > 0) state.billingPriceByItemId[itemId] = resolved;
     }
 
     renderPOSItems(document.getElementById('search-items')?.value || '');

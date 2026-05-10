@@ -599,6 +599,7 @@
                                     <th>Invoice ID</th>
                                     <th>Student Name</th>
                                     <th>Standard</th>
+                                    <th>Date</th>
                                     <th>Payment Mode</th>
                                     <th>Total Amount</th>
                                     <th>Status</th>
@@ -625,6 +626,9 @@
                             <button class="btn btn-primary" onclick="exportTotalSaleXls()">
                                 <i class="ph ph-file-xls"></i> Export Total Sale
                             </button>
+                            <button class="btn btn-secondary" onclick="exportArticleSalesByStandardXls()">
+                                <i class="ph ph-file-xls"></i> Article Sales by Std
+                            </button>
                             <div class="search-box">
                                 <i class="ph ph-magnifying-glass"></i>
                                 <input type="text" id="search-billing-student" placeholder="Search invoices...">
@@ -639,6 +643,7 @@
                                     <th>Invoice ID</th>
                                     <th>Student Name</th>
                                     <th>Standard</th>
+                                    <th>Date</th>
                                     <th>Payment Mode</th>
                                     <th>Total Amount</th>
                                     <th>Status</th>
@@ -828,6 +833,9 @@
                     <div style="display: flex; justify-content: center; gap: 1rem; margin: 3rem 0; flex-wrap: wrap;">
                         <button class="btn btn-outline" onclick="exportTotalRemainingStocksXls()" style="min-width: 200px;">
                             <i class="ph ph-box"></i> Export Total Remaining Stocks
+                        </button>
+                        <button class="btn btn-outline" onclick="exportArticleSalesBySize()" style="min-width: 200px;">
+                            <i class="ph ph-file-xls"></i> Articles Sold by Size
                         </button>
                     </div>
 
