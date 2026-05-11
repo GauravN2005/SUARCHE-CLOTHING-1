@@ -1352,11 +1352,12 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
         const isPending = Boolean(line?.is_pending);
         const rowStyle = isPending ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.6;"' : '';
         const pendingLabel = isPending ? '<span style="color: #d32f2f; font-weight: bold; margin-left: 8px;">[PENDING]</span>' : '';
+        const pendingDescription = isPending ? ' <span style="color: #d32f2f; font-style: italic;">This item is pending</span>' : '';
 
         rowsHtml.push(`
             <tr ${rowStyle}>
             <td style="text-align:center">${index + 1}</td>
-            <td>${line?.item_name || line?.dress || '-'}${pendingLabel}</td>
+            <td>${line?.item_name || line?.dress || '-'}${pendingDescription}${pendingLabel}</td>
             <td style="text-align:center">${qty}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
             <td style="text-align:right">₹${lineTotal.toFixed(2)}</td>
