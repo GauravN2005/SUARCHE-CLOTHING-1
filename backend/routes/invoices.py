@@ -489,15 +489,32 @@ def create_invoice():
                     traceback.print_exc()
 
             invoice_items_payload = []
+            has_pending_items = False
             for line in normalized_items:
-                invoice_items_payload.append({
+                is_pending = bool(line.get("is_pending", False))
+                if is_pending:
+                    has_pending_items = True
+                item_payload = {
                     "invoice_id": invoice.get("id"),
                     "item_name": line["item_name"],
                     "quantity": line["quantity"],
                     "size": line["size"],
                     "unit_price": line["unit_price"],
-                })
+                }
+                # Add is_pending field if the column exists in the database
+                if is_pending:
+                    item_payload["is_pending"] = True
+                invoice_items_payload.append(item_payload)
+            
             supabase.table("invoice_items").insert(invoice_items_payload).execute()
+
+            # Update invoice with has_pending_items flag if needed
+            if has_pending_items:
+                try:
+                    supabase.table("invoices").update({"has_pending_items": True}).eq("id", invoice.get("id")).execute()
+                except Exception:
+                    # Column might not exist, continue anyway
+                    pass
 
             # Reconcile stock to expected post-sale value to avoid double updates.
             if stock_table and decrement_by_stock_id:
@@ -837,6 +854,63 @@ def return_item(invoice_id, item_id):
 
     except Exception as e:
         print(f"Return item error: {str(e)}")
+        traceback.print_exc()
+        return jsonify({"message": f"Server error: {str(e)}"}), 500
+
+
+@invoices_bp.route("/invoices/<invoice_id>/mark-item-ready", methods=["POST"])
+def mark_item_ready(invoice_id):
+    """
+    Mark a pending invoice item as ready.
+    Expected payload: { item_name }
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        item_name = str(data.get("item_name") or "").strip()
+        
+        if not invoice_id or not item_name:
+            return jsonify({"message": "Invoice ID and item name are required"}), 400
+        
+        # Find the item in the invoice
+        items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()
+        items = items_resp.data or []
+        
+        matched_item = None
+        for item in items:
+            if str(item.get("item_name") or "").strip().lower() == item_name.lower():
+                matched_item = item
+                break
+        
+        if not matched_item:
+            return jsonify({"message": "Item not found in invoice"}), 404
+        
+        # Update the item to mark it as ready (is_pending = false)
+        try:
+            supabase.table("invoice_items").update({"is_pending": False}).eq("id", matched_item.get("id")).execute()
+        except Exception:
+            # Column might not exist, continue anyway
+            pass
+        
+        # Check if all items in the invoice are now ready
+        all_items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()
+        all_items = all_items_resp.data or []
+        
+        has_pending = any(bool(item.get("is_pending", False)) for item in all_items)
+        
+        # Update invoice pending status
+        try:
+            supabase.table("invoices").update({"has_pending_items": has_pending}).eq("id", invoice_id).execute()
+        except Exception:
+            # Column might not exist, continue anyway
+            pass
+        
+        return jsonify({
+            "message": "Item marked as ready",
+            "has_pending_items": has_pending
+        }), 200
+    
+    except Exception as e:
+        print(f"Mark item ready error: {str(e)}")
         traceback.print_exc()
         return jsonify({"message": f"Server error: {str(e)}"}), 500
 

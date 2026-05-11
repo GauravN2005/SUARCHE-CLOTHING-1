@@ -40,6 +40,8 @@ const state = {
     lastInvoicesFetchedAt: 0,
     studentsCurrentPage: 1,
     invoicesCurrentPage: 1,
+    pendingItems: new Set(),
+    draftBillsCurrentPage: 1,
 };
 
 let isInvoiceSubmitting = false;
@@ -406,7 +408,7 @@ function restoreSessionIfAvailable() {
             loadUniformCatalog().finally(() => {
                 Promise.all([fetchStudents({ force: true }), fetchInvoices({ force: true })])
                     .finally(() => {
-                        const allowedTabs = new Set(['dashboard', 'students-list', 'parents', 'billing', 'billing-pos', 'invoices', 'stocks']);
+                        const allowedTabs = new Set(['dashboard', 'students-list', 'students-upload', 'parents', 'billing', 'billing-pos', 'invoices', 'draft-bills', 'stocks']);
                         const resolvedTab = allowedTabs.has(activeTab) ? activeTab : 'dashboard';
 
                         if (resolvedTab === 'billing-pos') {
@@ -756,6 +758,9 @@ function switchNav(target) {
     if (target === 'students-list') renderStudentsTable(document.getElementById('search-student')?.value || '');
     if (target === 'parents') renderParentsTable();
     if (target === 'invoices') fetchInvoices();
+    if (target === 'draft-bills') {
+        fetchInvoices().finally(() => renderDraftBillsWithPendingItems());
+    }
     if (target === 'stocks') loadStocks();
     if (target === 'billing') {
         Promise.all([fetchStudents(), fetchInvoices()])
@@ -1938,6 +1943,133 @@ window.markDraftInvoicePaid = function (event, invoiceId) {
         });
 };
 
+window.markInvoiceItemReady = function (invoiceId, itemName) {
+    if (!invoiceId || !itemName) return;
+    
+    fetch(`${API_BASE}/invoices/${invoiceId}/mark-item-ready`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_name: itemName }),
+    })
+        .then(res => res.json().then(data => ({ status: res.status, data })))
+        .then(({ status, data }) => {
+            if (status >= 200 && status < 300) {
+                showToast(`${itemName} marked as ready!`);
+                fetchInvoices({ force: true });
+                return;
+            }
+            showToast(data?.message || 'Failed to mark item as ready.', 'error');
+        })
+        .catch(err => {
+            console.error('markInvoiceItemReady error', err);
+            showToast('Connection error while marking item as ready.', 'error');
+        });
+};
+
+function renderDraftBillsWithPendingItems() {
+    const container = document.getElementById('draft-bills-container');
+    if (!container) return;
+    
+    const draftBillsWithPending = state.invoices.filter(inv =>
+        String(inv?.status || '').toLowerCase() === 'draft' && 
+        inv?.has_pending_items === true
+    );
+
+    container.innerHTML = '';
+
+    if (!draftBillsWithPending.length) {
+        container.innerHTML = '<div class="empty-state"><i class="ph ph-inbox"></i><p>No draft bills with pending items.</p></div>';
+        return;
+    }
+
+    draftBillsWithPending.forEach(inv => {
+        const invoiceCard = document.createElement('div');
+        invoiceCard.className = 'card mb-3';
+        invoiceCard.style.borderLeft = '4px solid #ff9800';
+        
+        let invoiceLabel = String(inv.invoice_number || '').trim();
+        if (!invoiceLabel) {
+            invoiceLabel = `INV-${String(inv.id || 'NA').split('-')[0].toUpperCase()}`;
+        }
+
+        const amount = Number(inv.total ?? inv.amount ?? 0);
+        
+        invoiceCard.innerHTML = `
+            <div class="card-header" style="background: #fff3cd; border-bottom: 1px solid #ffe082;">
+                <div class="flex-between">
+                    <div>
+                        <h4 style="margin: 0; color: #ff6f00;">#${invoiceLabel}</h4>
+                        <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">Student: <strong>${inv.student_name || '-'}</strong> (Std: ${inv.student_std || '-'})</p>
+                    </div>
+                    <div style="text-align: right;">
+                        <p style="margin: 0; font-size: 1.1em; color: #ff6f00; font-weight: bold;">₹${amount.toFixed(2)}</p>
+                        <p style="margin: 4px 0 0 0; font-size: 0.85em;"><span class="badge badge-warning">PENDING</span></p>
+                    </div>
+                </div>
+            </div>
+            <div class="card-body" id="draft-bill-items-${inv.id}">
+                <p class="text-muted">Loading items...</p>
+            </div>
+            <div class="card-footer">
+                <button class="btn btn-warning btn-sm" onclick="markDraftInvoicePaid(null, '${inv.id}')">
+                    <i class="ph ph-check-circle"></i> Mark Entire Bill as Paid
+                </button>
+                <button class="btn btn-outline btn-sm" onclick="deleteInvoice(null, '${inv.id}')" style="margin-left: 0.5rem;">
+                    <i class="ph ph-trash"></i> Delete
+                </button>
+            </div>
+        `;
+
+        container.appendChild(invoiceCard);
+
+        // Fetch invoice items
+        fetch(`${API_BASE}/invoices/${inv.id}/details`)
+            .then(res => res.json())
+            .then(data => {
+                const items = Array.isArray(data?.items) ? data.items : [];
+                const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
+                if (!itemsContainer) return;
+
+                if (!items.length) {
+                    itemsContainer.innerHTML = '<p class="text-muted">No items in this bill.</p>';
+                    return;
+                }
+
+                const itemsHtml = items.map(item => {
+                    const isPending = item.is_pending === true;
+                    return `
+                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
+                            <div>
+                                <strong>${item.item_name || item.dress || 'Item'}</strong>
+                                <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
+                                    Qty: ${item.quantity || 0}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
+                                </p>
+                            </div>
+                            <div>
+                                ${isPending ? `
+                                    <span style="color: #ff9800; font-weight: bold; margin-right: 8px;">PENDING</span>
+                                    <button class="btn btn-sm btn-warning" onclick="markInvoiceItemReady('${inv.id}', '${(item.item_name || item.dress || '').replace(/'/g, "&apos;")}')" style="white-space: nowrap;">
+                                        <i class="ph ph-check"></i> Mark Ready
+                                    </button>
+                                ` : `
+                                    <span style="color: #4CAF50; font-weight: bold;">✓ READY</span>
+                                `}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                itemsContainer.innerHTML = itemsHtml;
+            })
+            .catch(err => {
+                console.error('Failed to load invoice items:', err);
+                const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
+                if (itemsContainer) itemsContainer.innerHTML = '<p class="text-danger">Failed to load items.</p>';
+            });
+    });
+}
+
+
 let studentCart = {};
 let addStudentPaymentMode = 'cash';
 
@@ -2483,6 +2615,7 @@ function startBillingForStudent(studentId) {
     state.billingPriceByItemId = {};
     state.billingSizeByItemId = {};
     state.cart = {};
+    state.pendingItems.clear();
     state.paymentMode = 'cash'; // Reset payment mode to default
 
     // Reset button states
@@ -2624,6 +2757,15 @@ function updateItemSize(itemId, size) {
     updateCartUI();
 }
 
+function togglePendingItem(itemId) {
+    if (state.pendingItems.has(itemId)) {
+        state.pendingItems.delete(itemId);
+    } else {
+        state.pendingItems.add(itemId);
+    }
+    updateCartUI();
+}
+
 function updateCartUI() {
     const list = document.getElementById('cart-items-list');
     if (!list) return;
@@ -2645,15 +2787,26 @@ function updateCartUI() {
             const lineTotal = unitPrice * qty;
             subtotal += lineTotal;
             const size = state.billingSizeByItemId[itemId];
+            const isPending = state.pendingItems.has(itemId);
 
             const div = document.createElement('div');
-            div.className = 'cart-item';
+            div.className = `cart-item ${isPending ? 'pending-item' : ''}`;
+            div.style.opacity = isPending ? '0.7' : '1';
+            div.style.backgroundColor = isPending ? '#fff3cd' : 'transparent';
+            div.style.padding = '8px';
+            div.style.borderRadius = '4px';
+            div.style.borderLeft = isPending ? '4px solid #ff9800' : 'none';
             div.innerHTML = `
                 <div class="cart-item-info">
-                    <div class="cart-item-title">${item.name}${size ? ` (${size})` : ''}</div>
+                    <div class="cart-item-title">${item.name}${size ? ` (${size})` : ''} ${isPending ? '<span style="color:#ff9800; font-size:0.8em; margin-left:8px;">PENDING</span>' : ''}</div>
                     <div class="cart-item-meta">₹${unitPrice.toFixed(2)} × ${qty}</div>
                 </div>
-                <div class="cart-item-price">₹${lineTotal.toFixed(2)}</div>
+                <div class="flex-between" style="gap: 8px;">
+                    <div class="cart-item-price">₹${lineTotal.toFixed(2)}</div>
+                    <button type="button" class="btn btn-sm ${isPending ? 'btn-warning' : 'btn-outline'}" onclick="togglePendingItem(${itemId})" style="white-space: nowrap; font-size: 0.85em; padding: 4px 8px;">
+                        <i class="ph ${isPending ? 'ph-check-circle' : 'ph-clock'}"></i> ${isPending ? 'Mark Ready' : 'Pending'}
+                    </button>
+                </div>
             `;
             list.appendChild(div);
         });
@@ -2678,6 +2831,7 @@ function persistInvoice(status, paymentMode, utrNo) {
         const unitPrice = getBillingUnitPrice(itemId);
         // Default to empty string '' to precisely match PostgreSQL trigger logic for unsized items like Pina
         const size = state.billingSizeByItemId[itemId] || '';
+        const isPending = state.pendingItems.has(itemId);
 
         if (!item || quantity <= 0) return null;
         return {
@@ -2685,16 +2839,20 @@ function persistInvoice(status, paymentMode, utrNo) {
             quantity,
             size,
             unit_price: unitPrice,
+            is_pending: isPending,
         };
     }).filter(Boolean);
+
+    // If any items are pending, always set status to "Draft"
+    const hasPendingItems = invoiceItems.some(item => item.is_pending);
+    const finalStatus = hasPendingItems ? 'Draft' : status;
 
     const payload = {
         student_id: state.activeBillingStudent.id,
         school_id: state.activeSchool?.id || null,
-        status,
-        payment_mode: state.paymentMode || 'cash',
-        items: invoiceItems,
+        status: finalStatus,
         payment_mode: (paymentMode || 'cash').toLowerCase(),
+        items: invoiceItems,
         utr_no: utrNo || null,
         created_by_user_id: state.user?.id || null,
     };
@@ -2722,7 +2880,11 @@ function persistInvoice(status, paymentMode, utrNo) {
                     if (line.size && line.size !== '-') state.billingSizeByItemId[item.id] = String(line.size);
                 });
 
-                return { ok: true, invoiceId: inserted?.id || genId(), invoiceNumber: inserted?.invoice_number };
+                // Clear pending items and cart on success
+                state.pendingItems.clear();
+                state.cart = {};
+
+                return { ok: true, invoiceId: inserted?.id || genId(), invoiceNumber: inserted?.invoice_number, hasPendingItems };
             }
 
             return { ok: false, message: data?.message || 'Failed to store invoice.' };
@@ -2756,7 +2918,12 @@ function saveAsDraft() {
             showToast(result.message || 'Failed to save draft', 'error');
             return;
         }
-        showToast('Invoice saved as draft.');
+        if (result.hasPendingItems) {
+            showToast('Invoice saved as draft with pending items. Complete in Draft Bills section.');
+        } else {
+            showToast('Invoice saved as draft.');
+        }
+        updateCartUI();
         showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber);
     });
 }
@@ -2780,6 +2947,7 @@ function generateInvoice() {
 
     const paymentMode = state.paymentMode || 'cash';
     const utrNo = document.getElementById('utr-number-input')?.value?.trim() || '';
+    const hasPendingItems = state.pendingItems.size > 0;
 
     persistInvoice('Paid', paymentMode, utrNo).then(result => {
         if (!result.ok) {
@@ -2791,8 +2959,15 @@ function generateInvoice() {
             }
             return;
         }
-        showToast('Invoice generated successfully.');
-        showPaperBill(String(result.invoiceId), 'Paid', paymentMode, utrNo, result.invoiceNumber);
+        
+        if (result.hasPendingItems) {
+            showToast('Invoice created with pending items. They will be marked as paid later.');
+        } else {
+            showToast('Invoice generated successfully.');
+        }
+        
+        updateCartUI();
+        showPaperBill(String(result.invoiceId), result.hasPendingItems ? 'Draft' : 'Paid', paymentMode, utrNo, result.invoiceNumber);
         fetchInvoices({ force: true });
         loadStocks();
         isInvoiceSubmitting = false;
