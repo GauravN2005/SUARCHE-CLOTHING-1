@@ -1836,7 +1836,7 @@ function exportTotalRemainingStocksXls() {
             }
 
             const rows = [
-                ['Standard', 'Items', 'Gender', 'Stocks']
+                ['Standard', 'Items', 'Gender', 'Stocks', 'Sold Stock']
             ];
 
             rowsData.forEach((row) => {
@@ -1844,7 +1844,8 @@ function exportTotalRemainingStocksXls() {
                     String(row.standard || ''),
                     String(row.item || ''),
                     String(row.gender || ''),
-                    Number(row.stock || 0)
+                    Number(row.stock || 0),
+                    Number(row.sold_stock || 0)
                 ]);
             });
 

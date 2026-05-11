@@ -3,6 +3,7 @@ import csv
 import io
 import re
 from collections import defaultdict
+import os
 from flask import Blueprint, request, jsonify
 from supabase_client import get_supabase
 
@@ -232,6 +233,18 @@ def _normalize_standard(value):
 def _chunked(values, size=200):
     for i in range(0, len(values), size):
         yield values[i:i + size]
+
+# Default initial stock value when a school uploads a sheet without a separate 'initial' column.
+INITIAL_STOCK_DEFAULT = int(os.getenv("INITIAL_STOCK_DEFAULT", "200"))
+
+
+def _build_stock_match_key(standard, item, gender, size):
+    return (
+        _normalize_standard(standard),
+        _normalize_item_token(item),
+        _normalize_gender(gender),
+        re.sub(r"\s+", " ", str(size or "").strip().lower()),
+    )
 
 
 def _insert_rows_in_chunks(table_name, rows, chunk_size=500):
@@ -531,12 +544,21 @@ def get_total_remaining_report():
         except Exception:
             stock_rows = supabase.table(stock_table).select("*").order("standard", desc=False).execute().data or []
 
+        # Simple sold-stock calculation: assume an initial uploaded stock value and
+        # compute sold = max(0, INITIAL_STOCK_DEFAULT - remaining_stock).
+        # This avoids unreliable matching across invoices and guarantees sold <= initial.
+        # If you have a different initial per-row, set INITIAL_STOCK_DEFAULT accordingly
+        # or extend the stock upload to include an explicit 'initial_stock' column.
+        pass
+
         normalized_rows = []
         for row in stock_rows:
             standard = str(row.get("standard") or "").strip()
             item = str(row.get("item") or "").strip()
             gender = str(row.get("gender") or "").strip()
             stock = _to_int(row.get("stock"), 0)
+            # Compute sold stock as difference from the initial uploaded amount.
+            sold_stock = max(0, INITIAL_STOCK_DEFAULT - stock)
 
             if not standard or not item:
                 continue
@@ -545,7 +567,8 @@ def get_total_remaining_report():
                 "standard": standard,
                 "item": item,
                 "gender": gender,
-                "stock": stock
+                "stock": stock,
+                "sold_stock": sold_stock,
             })
 
         normalized_rows.sort(key=lambda x: (
