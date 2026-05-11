@@ -408,6 +408,7 @@ def create_invoice():
             size_val = raw.get("size")
             size = str(size_val).strip() if size_val is not None else None
             unit_price = float(raw.get("unit_price") or 0)
+            is_pending = bool(raw.get("is_pending", False))
 
             if not item_name or quantity <= 0:
                 continue
@@ -417,6 +418,7 @@ def create_invoice():
                 "quantity": quantity,
                 "size": size,
                 "unit_price": unit_price,
+                "is_pending": is_pending,
             })
             total += (quantity * unit_price)
 
