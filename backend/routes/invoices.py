@@ -656,17 +656,21 @@ def update_invoice(invoice_id):
             return jsonify({"message": "No fields to update"}), 400
         
         update_response = supabase.table("invoices").update(update_payload).eq("id", invoice_id).execute()
-        
-        if not update_response.data:
-            return jsonify({"message": "Invoice not found or update failed"}), 404
-        
+
+        # supabase returns .data as list of updated rows when successful
+        if not update_response or not getattr(update_response, 'data', None):
+            # If update_response exists but no data, return not found/failed
+            return jsonify({"message": "Invoice not found or update failed", "debug": str(update_response)}), 404
+
         return jsonify({
             "message": "Invoice updated successfully",
             "data": update_response.data[0]
         }), 200
-        
+
     except Exception as e:
         print(f"Update invoice error: {str(e)}")
+        traceback.print_exc()
+        return jsonify({"message": f"Server error: {str(e)}"}), 500
 
 @invoices_bp.route("/invoices/<invoice_id>", methods=["DELETE"])
 def delete_invoice(invoice_id):

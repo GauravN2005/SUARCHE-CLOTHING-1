@@ -1121,9 +1121,6 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
         const statusCls = status === 'Paid' ? 'badge-success' : (status === 'Draft' ? 'badge-outline' : 'badge-warning');
 
         const tr = document.createElement('tr');
-        tr.style.cursor = 'pointer';
-        tr.title = 'Click to view invoice';
-        tr.onclick = () => openGeneratedInvoice(String(inv.id || ''));
         const invDate = inv?.created_at ? new Date(inv.created_at) : null;
         const invDateText = invDate ? invDate.toLocaleDateString('en-IN') : '-';
 
@@ -1184,6 +1181,12 @@ function handleReturnInvoiceClick(e, invoiceId) {
     if (e) e.stopPropagation();
     openReturnModal(invoiceId);
 }
+
+window.viewInvoice = function (event, invoiceId) {
+    if (event) event.stopPropagation();
+    if (!invoiceId) return;
+    openGeneratedInvoice(String(invoiceId));
+};
 
 window.openReturnModal = function (invoiceId) {
     if (!invoiceId) return;
@@ -1346,10 +1349,14 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
         const lineTotal = qty * unitPrice;
         subtotal += lineTotal;
 
+        const isPending = Boolean(line?.is_pending);
+        const rowStyle = isPending ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.6;"' : '';
+        const pendingLabel = isPending ? '<span style="color: #d32f2f; font-weight: bold; margin-left: 8px;">[PENDING]</span>' : '';
+
         rowsHtml.push(`
-            <tr>
+            <tr ${rowStyle}>
             <td style="text-align:center">${index + 1}</td>
-            <td>${line?.item_name || line?.dress || '-'}</td>
+            <td>${line?.item_name || line?.dress || '-'}${pendingLabel}</td>
             <td style="text-align:center">${qty}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
             <td style="text-align:right">₹${lineTotal.toFixed(2)}</td>
@@ -1365,6 +1372,18 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
 
     const status = String(invoice?.status || 'Draft');
     setPaperBillStatusStamp(status.toUpperCase(), status.toLowerCase() === 'paid');
+
+    // Show pending items warning if any exist
+    const hasPendingItems = items.some(item => item?.is_pending === true);
+    const notesElements = document.querySelectorAll('#pb-notes, #pb-notes-copy2');
+    notesElements.forEach(notesEl => {
+        if (hasPendingItems) {
+            notesEl.innerHTML = '<strong style="color: #d32f2f;">⚠ PENDING ITEMS - Strikethrough items are unavailable</strong>';
+            notesEl.style.display = 'block';
+        } else {
+            notesEl.style.display = 'none';
+        }
+    });
 
     // Payment mode and UTR
     const paymentMode = String(invoice?.payment_mode || 'cash');
@@ -1898,6 +1917,9 @@ function renderInvoicesTable() {
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
             <td class="text-right">
+                <button class="btn btn-outline btn-sm" onclick="viewInvoice(event, '${inv.id}')" title="View invoice">
+                    <i class="ph ph-eye"></i> View
+                </button>
                 <button class="btn btn-outline btn-sm" style="color:var(--success); border-color:var(--success);" onclick="markDraftInvoicePaid(event, '${inv.id}')" title="Mark this draft invoice as paid">
                     <i class="ph ph-check-circle"></i> Mark as Paid
                 </button>
@@ -1920,26 +1942,46 @@ window.markDraftInvoicePaid = function (event, invoiceId) {
     if (event) event.stopPropagation();
     if (!invoiceId) return;
 
-    fetch(`${API_BASE}/invoices/${invoiceId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Paid' }),
-    })
-        .then(res => res.json().then(data => ({ status: res.status, data })))
-        .then(({ status, data }) => {
-            if (status >= 200 && status < 300) {
-                showToast('Invoice marked as paid successfully.');
-                fetchInvoices({ force: true }).finally(() => {
-                    switchNav('billing');
-                    openGeneratedInvoice(String(invoiceId));
-                });
-                return;
-            }
-            showToast(data?.message || 'Failed to mark invoice as paid.', 'error');
+    // First, clear all pending items for this invoice
+    fetch(`${API_BASE}/invoices/${invoiceId}/details`)
+        .then(res => res.json())
+        .then(data => {
+            const items = Array.isArray(data?.items) ? data.items : [];
+            // Mark all pending items as ready (clear pending status)
+            const pendingItems = items.filter(item => item.is_pending === true);
+            const markReadyPromises = pendingItems.map(item =>
+                fetch(`${API_BASE}/invoices/${invoiceId}/mark-item-ready`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ item_name: item.item_name }),
+                })
+            );
+            return Promise.all(markReadyPromises);
         })
-        .catch(err => {
-            console.error('markDraftInvoicePaid error', err);
-            showToast('Connection error while marking invoice as paid.', 'error');
+        .catch(err => console.warn('Could not clear pending items before marking paid:', err))
+        .finally(() => {
+            // Now mark invoice as paid
+            fetch(`${API_BASE}/invoices/${invoiceId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'Paid' }),
+            })
+                .then(res => res.json().then(data => ({ status: res.status, data })))
+                .then(({ status, data }) => {
+                    if (status >= 200 && status < 300) {
+                        showToast('Invoice marked as paid successfully.');
+                        fetchInvoices({ force: true }).finally(() => {
+                            switchNav('billing');
+                            openGeneratedInvoice(String(invoiceId));
+                        });
+                        return;
+                    }
+                    showToast(data?.message || 'Failed to mark invoice as paid.', 'error');
+                })
+                .catch(err => {
+                    console.error('markDraftInvoicePaid error', err);
+                    showToast('Connection error while marking invoice as paid.', 'error');
+                });
         });
 };
 
@@ -2011,6 +2053,9 @@ function renderDraftBillsWithPendingItems() {
                 <p class="text-muted">Loading items...</p>
             </div>
             <div class="card-footer">
+                <button class="btn btn-outline btn-sm" onclick="openGeneratedInvoice('${inv.id}')" title="View invoice">
+                    <i class="ph ph-eye"></i> View Invoice
+                </button>
                 <button class="btn btn-warning btn-sm" onclick="markDraftInvoicePaid(null, '${inv.id}')">
                     <i class="ph ph-check-circle"></i> Mark Entire Bill as Paid
                 </button>
@@ -2068,6 +2113,9 @@ function renderDraftBillsWithPendingItems() {
             });
     });
 }
+
+
+// Draft bills UI and item-ready helpers restored.
 
 
 let studentCart = {};

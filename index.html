@@ -422,11 +422,7 @@
                             <h3>Billing / Invoice</h3>
                             <p>Create new POS bills for students</p>
                         </div>
-                        <div class="action-card card hover-lift" onclick="switchNav('draft-bills')">
-                            <div class="action-icon bg-amber-light text-amber"><i class="ph ph-clock"></i></div>
-                            <h3>Pending Items</h3>
-                            <p>Complete bills with pending items</p>
-                        </div>
+                        
                         <div class="action-card card hover-lift" onclick="switchNav('invoices')">
                             <div class="action-icon bg-orange-light text-orange"><i class="ph ph-files"></i></div>
                             <h3>Draft Bills</h3>
@@ -618,21 +614,7 @@
                     </div>
                 </div>
 
-                <!-- Sub-View: Draft Bills with Pending Items -->
-                <div id="subview-draft-bills" class="subview hidden">
-                    <div class="page-header flex-between">
-                        <div>
-                            <h1 class="page-title">Pending Items - Complete Bills</h1>
-                            <button class="btn btn-text text-sm p-0 m-0" onclick="switchNav('dashboard')">
-                                <i class="ph ph-arrow-left"></i> Back to Dashboard
-                            </button>
-                        </div>
-                    </div>
-
-                    <div id="draft-bills-container">
-                        <!-- Draft bills with pending items will be rendered here -->
-                    </div>
-                </div>
+                
 
                 <!-- Sub-View: Billing Students Status -->
                 <div id="subview-billing" class="subview hidden">
@@ -687,6 +669,22 @@
                         <button id="btn-next-billing-invoices-page" class="btn btn-outline btn-sm" onclick="changeInvoicesPage(1)">
                             Next <i class="ph ph-caret-right"></i>
                         </button>
+                    </div>
+                </div>
+
+                <!-- Sub-View: Draft Bills with Pending Items -->
+                <div id="subview-draft-bills" class="subview hidden">
+                    <div class="page-header flex-between">
+                        <div>
+                            <h1 class="page-title">Pending Items - Complete Bills</h1>
+                            <button class="btn btn-text text-sm p-0 m-0" onclick="switchNav('dashboard')">
+                                <i class="ph ph-arrow-left"></i> Back to Dashboard
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="draft-bills-container">
+                        <!-- Draft bills with pending items will be rendered here -->
                     </div>
                 </div>
 
@@ -1243,6 +1241,10 @@
 
                     <hr class="paper-bill-divider">
 
+                    <!-- Notes for pending items -->
+                    <div id="pb-notes" class="paper-bill-notes" style="display: none; background-color: #ffebee; padding: 0.5rem; border-left: 3px solid #d32f2f; margin-bottom: 0.5rem;">
+                    </div>
+
                     <!-- Payment Terms -->
                     <div class="paper-bill-terms">
                         <div class="paper-bill-terms-title">Payment Terms & Conditions:</div>
@@ -1396,6 +1398,10 @@
                     </div>
 
                     <hr class="paper-bill-divider">
+
+                    <!-- Notes for pending items -->
+                    <div id="pb-notes-copy2" class="paper-bill-notes" style="display: none; background-color: #ffebee; padding: 0.5rem; border-left: 3px solid #d32f2f; margin-bottom: 0.5rem;">
+                    </div>
 
                     <!-- Payment Terms -->
                     <div class="paper-bill-terms">
