@@ -228,7 +228,30 @@ function openModal(id) {
 
 function closeModal(id) {
     const el = document.getElementById(id);
-    if (el) el.classList.add('hidden');
+    if (el) {
+        el.classList.add('hidden');
+        if (el.classList.contains('modal-fullscreen')) {
+            el.classList.remove('modal-fullscreen');
+            document.body.style.overflow = '';
+        }
+    }
+}
+
+function openModalFullscreen(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('hidden');
+    el.classList.add('modal-fullscreen');
+    // prevent body scroll while modal open
+    document.body.style.overflow = 'hidden';
+}
+
+function closeModalFullscreen(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('modal-fullscreen');
+    el.classList.add('hidden');
+    document.body.style.overflow = '';
 }
 
 function setPaymentMode(mode) {
@@ -968,6 +991,24 @@ function renderStudentsTable(filterText = '', resetPage = false) {
                 </div>
             </td>
         `;
+        // When a student row is clicked, open their latest invoice in fullscreen modal
+        tr.addEventListener('click', (e) => {
+            // Ignore clicks on inputs or dropdown toggles inside the row
+            if (e.target.closest('input') || e.target.closest('.dropdown') || e.target.closest('button')) return;
+            const latest = getLatestPaidInvoiceByStudentId(s.id) || getLatestInvoiceByStudentId(s.id);
+            if (latest && latest.id) {
+                openGeneratedInvoice(String(latest.id));
+                // Open fullscreen version of the modal
+                const modal = document.getElementById('bill-draft-modal');
+                if (modal) {
+                    modal.classList.add('modal-fullscreen');
+                    document.body.style.overflow = 'hidden';
+                }
+            } else {
+                showToast('No invoice found for this student', 'error');
+            }
+        });
+
         tbody.appendChild(tr);
     });
 
@@ -1143,6 +1184,17 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
                 <button class="btn btn-outline btn-sm" style="color:var(--danger); border-color:var(--danger); margin-left:0.4rem;" onclick="deleteInvoice(event, '${inv.id}')" title="Delete this invoice and restore stock"><i class="ph ph-trash"></i> Delete</button>
             </td>
         `;
+        // Make invoice rows clickable to view invoice fullscreen
+        tr.addEventListener('click', (e) => {
+            if (e.target.closest('button') || e.target.closest('.dropdown')) return;
+            openGeneratedInvoice(String(inv.id));
+            const modal = document.getElementById('bill-draft-modal');
+            if (modal) {
+                modal.classList.add('modal-fullscreen');
+                document.body.style.overflow = 'hidden';
+            }
+        });
+
         tbody.appendChild(tr);
     });
 }
@@ -1413,26 +1465,23 @@ async function exportTotalSaleXls() {
         console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id);
         showToast('Preparing export...', 'info');
 
-        let invoiceSource = Array.isArray(state.invoices) ? state.invoices : [];
+        let invoiceSource = Array.isArray(state.invoices) ? [...state.invoices] : [];
 
         try {
             const response = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
-            const payload = await response.json();
-            if (Array.isArray(payload?.data)) {
-                invoiceSource = payload.data;
+            if (response.ok) {
+                const payload = await response.json();
+                if (Array.isArray(payload?.data)) {
+                    invoiceSource = payload.data;
+                }
+            } else {
+                console.warn('exportTotalSaleXls: Invoice list request failed, using cached invoices instead', response.status);
             }
         } catch (error) {
-            console.warn('Falling back to cached invoice list for export', error);
+            console.warn('exportTotalSaleXls: Falling back to cached invoice list for export', error);
         }
 
         console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
-        
-        // Log all invoice statuses for debugging
-        if (invoiceSource.length > 0) {
-            const statuses = invoiceSource.map(inv => String(inv?.status || 'EMPTY').trim());
-            console.log('exportTotalSaleXls: All invoice statuses:', statuses);
-            console.log('exportTotalSaleXls: Unique statuses:', [...new Set(statuses)]);
-        }
 
         const paidInvoices = invoiceSource.filter(inv =>
             String(inv?.status || '').trim().toLowerCase() === 'paid'
@@ -1442,15 +1491,9 @@ async function exportTotalSaleXls() {
 
         if (!paidInvoices.length) {
             console.warn('exportTotalSaleXls: No paid invoices found. Using all invoices as fallback.');
-            console.log('exportTotalSaleXls: Available invoices:', invoiceSource.length);
-            invoiceSource.slice(0, 3).forEach((inv, idx) => {
-                console.log(`Invoice ${idx}:`, {id: inv?.id, status: inv?.status, student: inv?.student_name, amount: inv?.total});
-            });
-            
-            // Fallback: export all invoices if no paid invoices found
             if (invoiceSource.length > 0) {
                 showToast(`No paid invoices found. Exporting all ${invoiceSource.length} invoices...`, 'warning');
-                paidInvoices.push(...invoiceSource);
+                paidInvoices.splice(0, paidInvoices.length, ...invoiceSource);
             } else {
                 showToast('No invoices found to export.', 'error');
                 console.error('exportTotalSaleXls: No invoices at all in the data');
@@ -1463,218 +1506,208 @@ async function exportTotalSaleXls() {
         const dateText = new Date().toISOString().slice(0, 10);
         console.log('exportTotalSaleXls: Filename will be:', `${schoolName}_total_sale_${dateText}.xlsx`);
 
-    const getInvoiceSaleTimestamp = (inv) => {
-        const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
-        if (!rawDate) return 0;
-        const parsed = new Date(rawDate);
-        return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
-    };
-
-    const sortBySaleDate = (items) => {
-        return [...items].sort((a, b) => getInvoiceSaleTimestamp(a) - getInvoiceSaleTimestamp(b));
-    };
-
-    const cashInvoices = sortBySaleDate(
-        paidInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online')
-    );
-    const onlineInvoices = sortBySaleDate(
-        paidInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online')
-    );
-
-    const book = XLSX.utils.book_new();
-    let sheetsAdded = 0;
-
-    const toQtyNumber = (value) => {
-        const parsed = Number(value);
-        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    };
-
-    const extractSummaryArticleQtyMap = (inv) => {
-        const summaryFieldToArticleName = {
-            belt: 'Belt',
-            boy_shirt: 'Boy Shirt',
-            girl_shirt: 'Girl Shirt',
-            hair_band: 'Hair Band',
-            hair_belt: 'Hair Belt',
-            pant: 'Pant',
-            pina: 'Pina',
-            pt_socks: 'Pt Socks',
-            pt_suit: 'Pt Suit',
-            socks: 'Socks',
-            tie: 'Tie',
+        const getInvoiceSaleTimestamp = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return 0;
+            const parsed = new Date(rawDate);
+            return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
         };
 
-        const map = {};
-        Object.entries(summaryFieldToArticleName).forEach(([fieldName, articleName]) => {
-            const qty = toQtyNumber(inv?.[fieldName]);
-            if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+        const sortBySaleDate = (items) => {
+            return [...items].sort((a, b) => getInvoiceSaleTimestamp(a) - getInvoiceSaleTimestamp(b));
+        };
+
+        const toQtyNumber = (value) => {
+            const parsed = Number(value);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        };
+
+        const extractSummaryArticleQtyMap = (inv) => {
+            const summaryFieldToArticleName = {
+                belt: 'Belt',
+                boy_shirt: 'Boy Shirt',
+                girl_shirt: 'Girl Shirt',
+                hair_band: 'Hair Band',
+                hair_belt: 'Hair Belt',
+                pant: 'Pant',
+                pina: 'Pina',
+                pt_socks: 'Pt Socks',
+                pt_suit: 'Pt Suit',
+                socks: 'Socks',
+                tie: 'Tie',
+            };
+
+            const map = {};
+            Object.entries(summaryFieldToArticleName).forEach(([fieldName, articleName]) => {
+                const qty = toQtyNumber(inv?.[fieldName]);
+                if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+            });
+
+            const itemSummary = inv?.item_summary && typeof inv.item_summary === 'object' ? inv.item_summary : {};
+            Object.entries(itemSummary).forEach(([articleName, qtyValue]) => {
+                const qty = toQtyNumber(qtyValue);
+                if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+            });
+
+            return map;
+        };
+
+        const knownArticleColumns = [
+            'Belt',
+            'Boy Shirt',
+            'Girl Shirt',
+            'Hair Band',
+            'Hair Belt',
+            'Pant',
+            'Pina',
+            'Pt Socks',
+            'Pt Suit',
+            'Socks',
+            'Tie',
+        ];
+
+        const invoiceArticlesById = new Map();
+        paidInvoices.forEach((inv) => {
+            const invoiceId = String(inv?.id || '').trim();
+            if (!invoiceId) return;
+            invoiceArticlesById.set(invoiceId, extractSummaryArticleQtyMap(inv));
         });
-        return map;
-    };
 
-    // Fetch invoice items for each paid invoice sequentially to avoid request bursts/timeouts.
-    const invoiceArticlesById = new Map();
-    console.log('exportTotalSaleXls: Starting to fetch invoice details for', paidInvoices.length, 'invoices');
-    for (const inv of paidInvoices) {
-        const invoiceId = String(inv?.id || '').trim();
-        if (!invoiceId) continue;
+        const getInvoiceUserLabel = (inv) => {
+            return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
+        };
 
-        const articleQtyMap = {};
-        const fallbackSummaryMap = extractSummaryArticleQtyMap(inv);
-
-        try {
-            const response = await fetch(`${API_BASE}/invoices/${encodeURIComponent(invoiceId)}/details`);
-            if (response.ok) {
-                const payload = await response.json();
-                const items = Array.isArray(payload?.items) ? payload.items : [];
-
-                items.forEach((line) => {
-                    const articleName = String(line?.item_name || line?.dress || line?.article_name || '').trim();
-                    const qty = toQtyNumber(line?.quantity ?? line?.qty ?? line?.count ?? 0);
-                    if (!articleName || qty <= 0) return;
-                    articleQtyMap[articleName] = (articleQtyMap[articleName] || 0) + qty;
-                });
+        const getInvoiceSaleDateLabel = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return '-';
+            const parsed = new Date(rawDate);
+            if (!Number.isNaN(parsed.getTime())) {
+                return parsed.toLocaleDateString('en-IN');
             }
-        } catch (error) {
-            console.warn(`Failed to fetch invoice details for export: ${invoiceId}`, error);
+            return String(rawDate);
+        };
+
+        const getInvoiceStudentStandardLabel = (inv) => {
+            return String(inv?.student_std || inv?.std || inv?.student_class || '-');
+        };
+
+        const buildArticleColumnsForInvoices = (invoices) => {
+            const articleSet = new Set();
+            knownArticleColumns.forEach((name) => articleSet.add(name));
+            invoices.forEach((inv) => {
+                const invoiceId = String(inv?.id || '').trim();
+                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+                Object.keys(articleQtyMap).forEach((name) => articleSet.add(name));
+            });
+            return Array.from(articleSet).sort((a, b) => a.localeCompare(b));
+        };
+
+        const cashInvoices = sortBySaleDate(
+            paidInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online')
+        );
+        const onlineInvoices = sortBySaleDate(
+            paidInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online')
+        );
+
+        const book = XLSX.utils.book_new();
+        let sheetsAdded = 0;
+
+        console.log('exportTotalSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
+
+        if (cashInvoices.length) {
+            const articleColumns = buildArticleColumnsForInvoices(cashInvoices);
+            const rows = [[
+                'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
+                ...articleColumns,
+                'Total Amount', 'Status', 'Payment Mode'
+            ]];
+            let grandTotal = 0;
+            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+
+            cashInvoices.forEach(inv => {
+                const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
+                grandTotal += amount;
+                let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
+                if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+                const invoiceId = String(inv?.id || '').trim();
+                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+                const articleValues = articleColumns.map((name) => {
+                    const qty = Number(articleQtyMap[name] || 0) || 0;
+                    articleTotals[name] += qty;
+                    return qty;
+                });
+                rows.push([
+                    invLabel,
+                    String(inv.student_name || '-'),
+                    getInvoiceStudentStandardLabel(inv),
+                    getInvoiceSaleDateLabel(inv),
+                    getInvoiceUserLabel(inv),
+                    ...articleValues,
+                    Number(amount.toFixed(2)),
+                    String(inv.status || 'Paid'),
+                    'Cash',
+                ]);
+            });
+
+            rows.push([]);
+            rows.push([
+                'TOTAL', '', '', '', '',
+                ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
+                Number(grandTotal.toFixed(2)), '', ''
+            ]);
+
+            const sheet = XLSX.utils.aoa_to_sheet(rows);
+            XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
+            sheetsAdded++;
         }
 
-        Object.entries(fallbackSummaryMap).forEach(([articleName, qty]) => {
-            articleQtyMap[articleName] = (articleQtyMap[articleName] || 0) + qty;
-        });
+        if (onlineInvoices.length) {
+            const articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
+            const rows = [[
+                'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
+                ...articleColumns,
+                'Total Amount', 'Status', 'Payment Mode', 'UTR No.'
+            ]];
+            let grandTotal = 0;
+            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
-        invoiceArticlesById.set(invoiceId, articleQtyMap);
-    }
+            onlineInvoices.forEach(inv => {
+                const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
+                grandTotal += amount;
+                let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
+                if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+                const invoiceId = String(inv?.id || '').trim();
+                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+                const articleValues = articleColumns.map((name) => {
+                    const qty = Number(articleQtyMap[name] || 0) || 0;
+                    articleTotals[name] += qty;
+                    return qty;
+                });
+                rows.push([
+                    invLabel,
+                    String(inv.student_name || '-'),
+                    getInvoiceStudentStandardLabel(inv),
+                    getInvoiceSaleDateLabel(inv),
+                    getInvoiceUserLabel(inv),
+                    ...articleValues,
+                    Number(amount.toFixed(2)),
+                    String(inv.status || 'Paid'),
+                    'Online',
+                    String(inv.utr_no || '-'),
+                ]);
+            });
 
-    console.log('exportTotalSaleXls: Fetched details for', invoiceArticlesById.size, 'invoices with articles');
+            rows.push([]);
+            rows.push([
+                'TOTAL', '', '', '', '',
+                ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
+                Number(grandTotal.toFixed(2)), '', '', ''
+            ]);
 
-    const getInvoiceUserLabel = (inv) => {
-        return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
-    };
-
-    const getInvoiceSaleDateLabel = (inv) => {
-        const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
-        if (!rawDate) return '-';
-        const parsed = new Date(rawDate);
-        if (!Number.isNaN(parsed.getTime())) {
-            return parsed.toLocaleDateString('en-IN');
+            const sheet = XLSX.utils.aoa_to_sheet(rows);
+            XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
+            sheetsAdded++;
         }
-        return String(rawDate);
-    };
-
-    const getInvoiceStudentStandardLabel = (inv) => {
-        return String(inv?.student_std || inv?.std || inv?.student_class || '-');
-    };
-
-    const buildArticleColumnsForInvoices = (invoices) => {
-        const articleSet = new Set();
-        invoices.forEach((inv) => {
-            const invoiceId = String(inv?.id || '').trim();
-            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-            Object.keys(articleQtyMap).forEach((name) => articleSet.add(name));
-        });
-        return Array.from(articleSet).sort((a, b) => a.localeCompare(b));
-    };
-
-    // --- Cash Excel ---
-    console.log('exportTotalSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
-    if (cashInvoices.length) {
-        console.log('exportTotalSaleXls: Building cash sheet...');
-        const articleColumns = buildArticleColumnsForInvoices(cashInvoices);
-        console.log('exportTotalSaleXls: Cash sheet articles:', articleColumns);
-        const rows = [[
-            'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
-            ...articleColumns,
-            'Total Amount', 'Status', 'Payment Mode'
-        ]];
-        let grandTotal = 0;
-        const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
-
-        cashInvoices.forEach(inv => {
-            const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
-            grandTotal += amount;
-            let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
-            if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
-            const invoiceId = String(inv?.id || '').trim();
-            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-            const articleValues = articleColumns.map((name) => {
-                const qty = Number(articleQtyMap[name] || 0) || 0;
-                articleTotals[name] += qty;
-                return qty;
-            });
-            rows.push([
-                invLabel,
-                String(inv.student_name || '-'),
-                getInvoiceStudentStandardLabel(inv),
-                getInvoiceSaleDateLabel(inv),
-                getInvoiceUserLabel(inv),
-                ...articleValues,
-                Number(amount.toFixed(2)),
-                String(inv.status || 'Paid'),
-                'Cash',
-            ]);
-        });
-
-        rows.push([]);
-        rows.push([
-            'TOTAL', '', '', '', '',
-            ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
-            Number(grandTotal.toFixed(2)), '', ''
-        ]);
-
-        const sheet = XLSX.utils.aoa_to_sheet(rows);
-        XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
-        sheetsAdded++;
-    }
-
-    // --- Online Excel ---
-    if (onlineInvoices.length) {
-        const articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
-        const rows = [[
-            'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
-            ...articleColumns,
-            'Total Amount', 'Status', 'Payment Mode', 'UTR No.'
-        ]];
-        let grandTotal = 0;
-        const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
-
-        onlineInvoices.forEach(inv => {
-            const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
-            grandTotal += amount;
-            let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
-            if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
-            const invoiceId = String(inv?.id || '').trim();
-            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-            const articleValues = articleColumns.map((name) => {
-                const qty = Number(articleQtyMap[name] || 0) || 0;
-                articleTotals[name] += qty;
-                return qty;
-            });
-            rows.push([
-                invLabel,
-                String(inv.student_name || '-'),
-                getInvoiceStudentStandardLabel(inv),
-                getInvoiceSaleDateLabel(inv),
-                getInvoiceUserLabel(inv),
-                ...articleValues,
-                Number(amount.toFixed(2)),
-                String(inv.status || 'Paid'),
-                'Online',
-                String(inv.utr_no || '-'),
-            ]);
-        });
-
-        rows.push([]);
-        rows.push([
-            'TOTAL', '', '', '', '',
-            ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
-            Number(grandTotal.toFixed(2)), '', '', ''
-        ]);
-
-        const sheet = XLSX.utils.aoa_to_sheet(rows);
-        XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
-        sheetsAdded++;
-    }
 
         if (sheetsAdded === 0) {
             showToast('No invoices to export.', 'error');

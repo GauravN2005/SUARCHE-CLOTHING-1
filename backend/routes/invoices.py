@@ -263,12 +263,14 @@ def get_invoices_by_school(school_id):
             print(f"Invoices table lookup skipped: {str(e)}")
             invoices = []
 
+        invoice_ids = [str(row.get("id") or "").strip() for row in invoices if row.get("id")]
         student_ids = [str(row.get("student_id") or "").strip() for row in invoices if row.get("student_id")]
         creator_user_ids = [row.get("created_by_user_id") for row in invoices if row.get("created_by_user_id")]
         creator_texts = [str(row.get("created_by") or "").strip().lower() for row in invoices if str(row.get("created_by") or "").strip()]
         student_map = {}
         creator_map = {}
         creator_lookup_map = {}
+        items_by_invoice_id = {}
         students_table = _resolve_students_table()
         if student_ids and students_table:
             # PostgREST can reject very large IN filters; fetch students in batches.
@@ -303,14 +305,62 @@ def get_invoices_by_school(school_id):
             except Exception as e:
                 print(f"Creator lookup skipped: {str(e)}")
 
+        if invoice_ids:
+            try:
+                unique_invoice_ids = list(dict.fromkeys(invoice_ids))
+                item_rows = []
+                for invoice_chunk in _chunked(unique_invoice_ids, 200):
+                    if not invoice_chunk:
+                        continue
+                    items_response = supabase.table("invoice_items").select("*").in_("invoice_id", invoice_chunk).execute()
+                    item_rows.extend(items_response.data or [])
+
+                for row in item_rows:
+                    invoice_key = str(row.get("invoice_id") or "").strip()
+                    article_name = str(
+                        row.get("item_name")
+                        or row.get("dress")
+                        or row.get("article_name")
+                        or row.get("name")
+                        or ""
+                    ).strip()
+                    if not invoice_key or not article_name:
+                        continue
+
+                    raw_qty = row.get("quantity")
+                    if raw_qty in [None, ""]:
+                        raw_qty = row.get("qty")
+                    if raw_qty in [None, ""]:
+                        raw_qty = row.get("count")
+                    if raw_qty in [None, ""]:
+                        raw_qty = row.get("item_qty")
+
+                    try:
+                        qty = int(float(raw_qty or 0))
+                    except Exception:
+                        qty = 0
+
+                    if qty <= 0:
+                        continue
+
+                    if invoice_key not in items_by_invoice_id:
+                        items_by_invoice_id[invoice_key] = {}
+                    items_by_invoice_id[invoice_key][article_name] = items_by_invoice_id[invoice_key].get(article_name, 0) + qty
+            except Exception as e:
+                print(f"Invoice item summary lookup skipped: {str(e)}")
+
         school_name = None
-        school_response = supabase.table("schools").select("school_name").eq("id", school_id).limit(1).execute()
-        if school_response.data:
-            school_name = school_response.data[0].get("school_name")
+        try:
+            school_response = supabase.table("schools").select("school_name").eq("id", school_id).limit(1).execute()
+            if school_response.data:
+                school_name = school_response.data[0].get("school_name")
+        except Exception as e:
+            print(f"School lookup skipped: {str(e)}")
 
         enriched = []
         for row in invoices:
             item = dict(row)
+            invoice_key = str(row.get("id") or "").strip()
             student_info = student_map.get(str(row.get("student_id") or "").strip()) or {}
             item["student_name"] = student_info.get("student_name")
             item["student_std"] = student_info.get("std")
@@ -323,6 +373,7 @@ def get_invoices_by_school(school_id):
                 or "-"
             )
             item["school_name"] = school_name
+            item["item_summary"] = items_by_invoice_id.get(invoice_key, {})
             enriched.append(item)
 
         return jsonify({
