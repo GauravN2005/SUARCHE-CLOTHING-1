@@ -14,6 +14,8 @@ const getAPIBase = () => {
 };
 
 const API_BASE = getAPIBase();
+console.log('app.js: Initialized with API_BASE:', API_BASE);
+console.log('app.js: XLSX library available:', typeof XLSX !== 'undefined');
 const STORAGE_USER_KEY = 'sut_user';
 const STORAGE_SCHOOL_KEY = 'sut_school_id';
 const STORAGE_ACTIVE_TAB_KEY = 'sut_active_tab';
@@ -1395,39 +1397,52 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
 }
 
 async function exportTotalSaleXls() {
-    if (typeof XLSX === 'undefined') {
-        showToast('XLS export library not loaded.', 'error');
-        return;
-    }
-
-    if (!state.activeSchool?.id) {
-        showToast('Select a school first.', 'error');
-        return;
-    }
-
-    let invoiceSource = Array.isArray(state.invoices) ? state.invoices : [];
-
     try {
-        const response = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
-        const payload = await response.json();
-        if (Array.isArray(payload?.data)) {
-            invoiceSource = payload.data;
+        if (typeof XLSX === 'undefined') {
+            showToast('XLS export library not loaded.', 'error');
+            console.error('exportTotalSaleXls: XLSX library not found');
+            return;
         }
-    } catch (error) {
-        console.warn('Falling back to cached invoice list for export', error);
-    }
 
-    const paidInvoices = invoiceSource.filter(inv =>
-        String(inv?.status || '').trim().toLowerCase() === 'paid'
-    );
+        if (!state.activeSchool?.id) {
+            showToast('Select a school first.', 'error');
+            console.error('exportTotalSaleXls: No active school');
+            return;
+        }
 
-    if (!paidInvoices.length) {
-        showToast('No paid invoices found to export.', 'error');
-        return;
-    }
+        console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id);
+        showToast('Preparing export...', 'info');
 
-    const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
-    const dateText = new Date().toISOString().slice(0, 10);
+        let invoiceSource = Array.isArray(state.invoices) ? state.invoices : [];
+
+        try {
+            const response = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
+            const payload = await response.json();
+            if (Array.isArray(payload?.data)) {
+                invoiceSource = payload.data;
+            }
+        } catch (error) {
+            console.warn('Falling back to cached invoice list for export', error);
+        }
+
+        console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
+
+        const paidInvoices = invoiceSource.filter(inv =>
+            String(inv?.status || '').trim().toLowerCase() === 'paid'
+        );
+
+        console.log('exportTotalSaleXls: Paid invoices:', paidInvoices.length);
+
+        if (!paidInvoices.length) {
+            showToast('No paid invoices found to export.', 'error');
+            console.error('exportTotalSaleXls: No paid invoices found');
+            return;
+        }
+
+        console.log('exportTotalSaleXls: Processing export logic...');
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        console.log('exportTotalSaleXls: Filename will be:', `${schoolName}_total_sale_${dateText}.xlsx`);
 
     const getInvoiceSaleTimestamp = (inv) => {
         const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
@@ -1450,6 +1465,70 @@ async function exportTotalSaleXls() {
     const book = XLSX.utils.book_new();
     let sheetsAdded = 0;
 
+    const toQtyNumber = (value) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    };
+
+    const extractSummaryArticleQtyMap = (inv) => {
+        const summaryFieldToArticleName = {
+            belt: 'Belt',
+            boy_shirt: 'Boy Shirt',
+            girl_shirt: 'Girl Shirt',
+            hair_band: 'Hair Band',
+            hair_belt: 'Hair Belt',
+            pant: 'Pant',
+            pina: 'Pina',
+            pt_socks: 'Pt Socks',
+            pt_suit: 'Pt Suit',
+            socks: 'Socks',
+            tie: 'Tie',
+        };
+
+        const map = {};
+        Object.entries(summaryFieldToArticleName).forEach(([fieldName, articleName]) => {
+            const qty = toQtyNumber(inv?.[fieldName]);
+            if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+        });
+        return map;
+    };
+
+    // Fetch invoice items for each paid invoice sequentially to avoid request bursts/timeouts.
+    const invoiceArticlesById = new Map();
+    console.log('exportTotalSaleXls: Starting to fetch invoice details for', paidInvoices.length, 'invoices');
+    for (const inv of paidInvoices) {
+        const invoiceId = String(inv?.id || '').trim();
+        if (!invoiceId) continue;
+
+        const articleQtyMap = {};
+        const fallbackSummaryMap = extractSummaryArticleQtyMap(inv);
+
+        try {
+            const response = await fetch(`${API_BASE}/invoices/${encodeURIComponent(invoiceId)}/details`);
+            if (response.ok) {
+                const payload = await response.json();
+                const items = Array.isArray(payload?.items) ? payload.items : [];
+
+                items.forEach((line) => {
+                    const articleName = String(line?.item_name || line?.dress || line?.article_name || '').trim();
+                    const qty = toQtyNumber(line?.quantity ?? line?.qty ?? line?.count ?? 0);
+                    if (!articleName || qty <= 0) return;
+                    articleQtyMap[articleName] = (articleQtyMap[articleName] || 0) + qty;
+                });
+            }
+        } catch (error) {
+            console.warn(`Failed to fetch invoice details for export: ${invoiceId}`, error);
+        }
+
+        Object.entries(fallbackSummaryMap).forEach(([articleName, qty]) => {
+            articleQtyMap[articleName] = (articleQtyMap[articleName] || 0) + qty;
+        });
+
+        invoiceArticlesById.set(invoiceId, articleQtyMap);
+    }
+
+    console.log('exportTotalSaleXls: Fetched details for', invoiceArticlesById.size, 'invoices with articles');
+
     const getInvoiceUserLabel = (inv) => {
         return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
     };
@@ -1468,22 +1547,49 @@ async function exportTotalSaleXls() {
         return String(inv?.student_std || inv?.std || inv?.student_class || '-');
     };
 
+    const buildArticleColumnsForInvoices = (invoices) => {
+        const articleSet = new Set();
+        invoices.forEach((inv) => {
+            const invoiceId = String(inv?.id || '').trim();
+            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+            Object.keys(articleQtyMap).forEach((name) => articleSet.add(name));
+        });
+        return Array.from(articleSet).sort((a, b) => a.localeCompare(b));
+    };
+
     // --- Cash Excel ---
+    console.log('exportTotalSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
     if (cashInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode']];
+        console.log('exportTotalSaleXls: Building cash sheet...');
+        const articleColumns = buildArticleColumnsForInvoices(cashInvoices);
+        console.log('exportTotalSaleXls: Cash sheet articles:', articleColumns);
+        const rows = [[
+            'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
+            ...articleColumns,
+            'Total Amount', 'Status', 'Payment Mode'
+        ]];
         let grandTotal = 0;
+        const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
         cashInvoices.forEach(inv => {
             const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
             grandTotal += amount;
             let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
             if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+            const invoiceId = String(inv?.id || '').trim();
+            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+            const articleValues = articleColumns.map((name) => {
+                const qty = Number(articleQtyMap[name] || 0) || 0;
+                articleTotals[name] += qty;
+                return qty;
+            });
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
                 getInvoiceStudentStandardLabel(inv),
                 getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
+                ...articleValues,
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
                 'Cash',
@@ -1491,7 +1597,11 @@ async function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', '', '', Number(grandTotal.toFixed(2)), '', '']);
+        rows.push([
+            'TOTAL', '', '', '', '',
+            ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
+            Number(grandTotal.toFixed(2)), '', ''
+        ]);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
@@ -1500,20 +1610,34 @@ async function exportTotalSaleXls() {
 
     // --- Online Excel ---
     if (onlineInvoices.length) {
-        const rows = [['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Total Amount', 'Status', 'Payment Mode', 'UTR No.']];
+        const articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
+        const rows = [[
+            'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
+            ...articleColumns,
+            'Total Amount', 'Status', 'Payment Mode', 'UTR No.'
+        ]];
         let grandTotal = 0;
+        const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
         onlineInvoices.forEach(inv => {
             const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
             grandTotal += amount;
             let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
             if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+            const invoiceId = String(inv?.id || '').trim();
+            const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+            const articleValues = articleColumns.map((name) => {
+                const qty = Number(articleQtyMap[name] || 0) || 0;
+                articleTotals[name] += qty;
+                return qty;
+            });
             rows.push([
                 invLabel,
                 String(inv.student_name || '-'),
                 getInvoiceStudentStandardLabel(inv),
                 getInvoiceSaleDateLabel(inv),
                 getInvoiceUserLabel(inv),
+                ...articleValues,
                 Number(amount.toFixed(2)),
                 String(inv.status || 'Paid'),
                 'Online',
@@ -1522,7 +1646,11 @@ async function exportTotalSaleXls() {
         });
 
         rows.push([]);
-        rows.push(['TOTAL', '', '', '', '', Number(grandTotal.toFixed(2)), '', '', '']);
+        rows.push([
+            'TOTAL', '', '', '', '',
+            ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
+            Number(grandTotal.toFixed(2)), '', '', ''
+        ]);
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
@@ -1531,9 +1659,21 @@ async function exportTotalSaleXls() {
 
     if (sheetsAdded === 0) {
         showToast('No invoices to export.', 'error');
+        console.error('exportTotalSaleXls: No sheets added');
     } else {
-        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
-        showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
+        try {
+            console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
+            XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
+            console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
+            showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
+        } catch (writeErr) {
+            console.error('exportTotalSaleXls: Error calling XLSX.writeFile', writeErr);
+            showToast('Error downloading file: ' + (writeErr?.message || 'Unknown error'), 'error');
+        }
+    }
+    } catch (err) {
+        console.error('exportTotalSaleXls: Error in export process', err);
+        showToast('Export error: ' + (err?.message || 'Unknown error'), 'error');
     }
 }
 
