@@ -1676,20 +1676,17 @@ async function exportTotalSaleXls() {
         sheetsAdded++;
     }
 
-    if (sheetsAdded === 0) {
-        showToast('No invoices to export.', 'error');
-        console.error('exportTotalSaleXls: No sheets added');
-    } else {
-        try {
-            console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
-            XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
-            console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
-            showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
-        } catch (writeErr) {
-            console.error('exportTotalSaleXls: Error calling XLSX.writeFile', writeErr);
-            showToast('Error downloading file: ' + (writeErr?.message || 'Unknown error'), 'error');
+        if (sheetsAdded === 0) {
+            showToast('No invoices to export.', 'error');
+            console.error('exportTotalSaleXls: No sheets added');
+            return;
         }
-    }
+
+        console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
+        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
+        console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
+        showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
+
     } catch (err) {
         console.error('exportTotalSaleXls: Error in export process', err);
         showToast('Export error: ' + (err?.message || 'Unknown error'), 'error');
