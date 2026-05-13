@@ -1426,6 +1426,13 @@ async function exportTotalSaleXls() {
         }
 
         console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
+        
+        // Log all invoice statuses for debugging
+        if (invoiceSource.length > 0) {
+            const statuses = invoiceSource.map(inv => String(inv?.status || 'EMPTY').trim());
+            console.log('exportTotalSaleXls: All invoice statuses:', statuses);
+            console.log('exportTotalSaleXls: Unique statuses:', [...new Set(statuses)]);
+        }
 
         const paidInvoices = invoiceSource.filter(inv =>
             String(inv?.status || '').trim().toLowerCase() === 'paid'
@@ -1434,9 +1441,21 @@ async function exportTotalSaleXls() {
         console.log('exportTotalSaleXls: Paid invoices:', paidInvoices.length);
 
         if (!paidInvoices.length) {
-            showToast('No paid invoices found to export.', 'error');
-            console.error('exportTotalSaleXls: No paid invoices found');
-            return;
+            console.warn('exportTotalSaleXls: No paid invoices found. Using all invoices as fallback.');
+            console.log('exportTotalSaleXls: Available invoices:', invoiceSource.length);
+            invoiceSource.slice(0, 3).forEach((inv, idx) => {
+                console.log(`Invoice ${idx}:`, {id: inv?.id, status: inv?.status, student: inv?.student_name, amount: inv?.total});
+            });
+            
+            // Fallback: export all invoices if no paid invoices found
+            if (invoiceSource.length > 0) {
+                showToast(`No paid invoices found. Exporting all ${invoiceSource.length} invoices...`, 'warning');
+                paidInvoices.push(...invoiceSource);
+            } else {
+                showToast('No invoices found to export.', 'error');
+                console.error('exportTotalSaleXls: No invoices at all in the data');
+                return;
+            }
         }
 
         console.log('exportTotalSaleXls: Processing export logic...');
