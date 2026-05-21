@@ -4,12 +4,14 @@ from flask import Flask, jsonify, request
 # Support both local package imports (`backend.app`) and Vercel's flattened
 # module layout where these files may be loaded as top-level modules.
 try:
+    from . import config as config_module
     from .config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
     from .routes.auth import auth_bp
     from .routes.schools import schools_bp
     from .routes.students import students_bp
     from .routes.invoices import invoices_bp
 except ImportError:
+    import config as config_module
     from config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
     from routes.auth import auth_bp
     from routes.schools import schools_bp
@@ -20,7 +22,7 @@ except ImportError:
 app = Flask(__name__)
 
 # Load configuration
-app.config.from_object("backend.config")
+app.config.from_object(config_module)
 app.config["PERMANENT_SESSION_LIFETIME"] = PERMANENT_SESSION_LIFETIME
 
 # CORS is handled in before_request and after_request handlers below
