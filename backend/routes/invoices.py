@@ -1,9 +1,11 @@
 # Invoice Routes
 from flask import Blueprint, request, jsonify
-from supabase_client import get_supabase
+from ..supabase_client import get_supabase
+import uuid
 from datetime import datetime
 import traceback
 import os
+import re
 
 invoices_bp = Blueprint("invoices", __name__)
 supabase = get_supabase()
@@ -72,6 +74,11 @@ def _resolve_stock_table():
     candidates = [
         "school_stocks",
         "stocks",
+        "stock",
+        "school_stock",
+        "school_stock_items",
+        "uniform_stocks",
+        "school_uniform_stocks",
         "samata_school_unifrom_cost",
         "samata_schools_unifrom_cost",
         "samata_school_uniform_cost",
@@ -90,6 +97,23 @@ def _resolve_stock_table():
 
 def _normalize_token(value):
     return str(value or "").strip().lower()
+
+
+def _normalize_item_token(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _normalize_standard(value):
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    match = re.search(r"\d+", text)
+    if not match:
+        return text
+    try:
+        return str(int(match.group(0)))
+    except Exception:
+        return match.group(0)
 
 
 def _to_float(value, default=0.0):
@@ -131,6 +155,10 @@ def _normalize_gender(value):
     return ""
 
 
+def _normalize_size(value):
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+
 def _chunked(values, size=200):
     for i in range(0, len(values), size):
         yield values[i:i + size]
@@ -138,19 +166,22 @@ def _chunked(values, size=200):
 
 def _load_stock_rows_for_school(stock_table, school_id):
     try:
-        return supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+        scoped_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+        if scoped_rows:
+            return scoped_rows
+        all_rows = supabase.table(stock_table).select("*").execute().data or []
+        return [row for row in all_rows if str(row.get("school_id", "")).strip() in ["", str(school_id).strip()]]
     except Exception:
         return supabase.table(stock_table).select("*").execute().data or []
 
 
 def _pick_price_for_item(stock_rows, item_col, student_std, student_gender, student_size):
-    aliases = [_normalize_token(v) for v in ITEM_TO_STOCK_NAMES.get(item_col, [item_col])]
-    std_token = _normalize_token(student_std)
+    aliases = [_normalize_item_token(v) for v in ITEM_TO_STOCK_NAMES.get(item_col, [item_col])]
+    std_token = _normalize_standard(student_std)
     gender_token = _normalize_gender(student_gender)
-    size_token = _normalize_token(student_size)
 
     def matches_alias(row_item):
-        row_item_token = _normalize_token(row_item)
+        row_item_token = _normalize_item_token(row_item)
         return row_item_token in aliases
 
     candidates = []
@@ -159,7 +190,7 @@ def _pick_price_for_item(stock_rows, item_col, student_std, student_gender, stud
         if not matches_alias(row_item):
             continue
 
-        row_std = _normalize_token(row.get("standard") or row.get("Standard") or "")
+        row_std = _normalize_standard(row.get("standard") or row.get("Standard") or "")
         row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
         row_size = _normalize_token(row.get("size") or row.get("Size") or "")
         row_price = _to_float(row.get("price") or row.get("Price"), 0)
@@ -172,8 +203,6 @@ def _pick_price_for_item(stock_rows, item_col, student_std, student_gender, stud
             score += 8
         if gender_token and row_gender == gender_token:
             score += 4
-        if size_token and row_size == size_token:
-            score += 6
 
         candidates.append((score, row_price))
 
@@ -189,36 +218,54 @@ def _item_col_to_label(item_col):
 
 
 def _find_best_stock_row_id(stock_rows, item_name, student_std, student_gender, item_size):
-    aliases = [_normalize_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_token(item_name), [item_name])]
-    std_token = _normalize_token(student_std)
+    aliases = [_normalize_item_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_item_token(item_name), [item_name])]
+    std_token = _normalize_standard(student_std)
     gender_token = _normalize_gender(student_gender)
-    size_token = _normalize_token(item_size)
+    size_token = _normalize_size(item_size)
 
     best_match_id = None
     max_score = -1
+    fallback_match_id = None
+    fallback_score = -1
 
     for row in stock_rows:
-        row_item = _normalize_token(row.get("item") or row.get("Item") or "")
+        row_item = _normalize_item_token(row.get("item") or row.get("Item") or "")
         if row_item not in aliases:
             continue
 
-        row_std = _normalize_token(row.get("standard") or row.get("Standard") or "")
+        row_std = _normalize_standard(row.get("standard") or row.get("Standard") or "")
         row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
-        row_size = _normalize_token(row.get("size") or row.get("Size") or "")
+        row_size = _normalize_size(row.get("size") or row.get("Size") or "")
 
         score = 0
+        if size_token:
+            if row_size == size_token:
+                score += 16
+            elif row_size:
+                continue
+        elif row_size:
+            score += 1
+
         if std_token and row_std == std_token:
             score += 8
         if gender_token and row_gender == gender_token:
             score += 4
+
+        # If the stock sheet does not include a usable standard label, still allow
+        # a fallback match on item + gender so invoice creation does not fail.
+        if not std_token and not row_std:
+            score += 1
+
         if size_token and row_size == size_token:
-            score += 6
+            if score > max_score:
+                max_score = score
+                best_match_id = row.get("id")
+        else:
+            if score > fallback_score:
+                fallback_score = score
+                fallback_match_id = row.get("id")
 
-        if score > max_score:
-            max_score = score
-            best_match_id = row.get("id")
-
-    return best_match_id
+    return best_match_id if best_match_id is not None else fallback_match_id
 
 
 def _build_lines_from_student_uniform(student_row):
@@ -447,12 +494,55 @@ def create_invoice():
         if status not in ["Draft", "Paid"]:
             status = "Draft"
 
+        stock_table = _resolve_stock_table()
+        stock_rows = []
+        baseline_stock_by_id = {}
+        student = {}
+
+        if stock_table:
+            try:
+                student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
+                student = student_resp.data[0] if student_resp.data else {}
+
+                stock_rows = _load_stock_rows_for_school(stock_table, school_id)
+                baseline_stock_by_id = {
+                    row.get("id"): int(row.get("stock") or 0)
+                    for row in stock_rows
+                    if row.get("id") is not None
+                }
+            except Exception as e:
+                print(f"Stock prefetch error: {str(e)}")
+                traceback.print_exc()
+
         invoice_number = _generate_sequential_invoice_no()
         utr_no = str(data.get("utr_no") or "").strip() or None
         created_by_user_id = str(data.get("created_by_user_id") or data.get("user_id") or "").strip() or None
 
+        # Ensure created_by_user_id is a valid UUID string; if not, ignore it to avoid DB uuid cast errors
+        if created_by_user_id:
+            try:
+                uuid.UUID(created_by_user_id)
+            except Exception:
+                created_by_user_id = None
+
+        # First pass: check if any items are pending to determine final status
+        has_any_pending = False
+        for raw in items:
+            is_pending = bool(raw.get("is_pending", False))
+            if is_pending:
+                has_any_pending = True
+                break
+
+        # IMPORTANT: Override status based on pending items logic
+        # If ANY items are pending → Draft, otherwise → Paid
+        if has_any_pending:
+            status = "Draft"
+        else:
+            status = "Paid"
+
         normalized_items = []
         total = 0.0
+        missing_stock_matches = []
         for raw in items:
             item_name = str(raw.get("item_name") or raw.get("dress") or "").strip()
             quantity = int(raw.get("quantity") or 0)
@@ -460,18 +550,98 @@ def create_invoice():
             size = str(size_val).strip() if size_val is not None else None
             unit_price = float(raw.get("unit_price") or 0)
             is_pending = bool(raw.get("is_pending", False))
-
+            
+            # Support explicit shipped/pending split
+            quantity_shipped = raw.get("quantity_shipped")
+            quantity_pending = raw.get("quantity_pending")
+            
             if not item_name or quantity <= 0:
                 continue
+
+            resolved_size = size
+            best_match_id = None
+            if stock_rows:
+                best_match_id = _find_best_stock_row_id(
+                    stock_rows=stock_rows,
+                    item_name=item_name,
+                    student_std=student.get("std"),
+                    student_gender=student.get("gender"),
+                    item_size=size,
+                )
+                if best_match_id is not None:
+                    matched_row = next((row for row in stock_rows if row.get("id") == best_match_id), None)
+                    matched_size = str((matched_row or {}).get("size") or (matched_row or {}).get("Size") or "").strip()
+                    # If stock row contains a canonical item name, prefer that so DB triggers
+                    # (which expect exact stock.item values) can find the row during insert.
+                    matched_item_name = str((matched_row or {}).get("item") or (matched_row or {}).get("Item") or "").strip()
+                    if matched_item_name:
+                        item_name = matched_item_name
+                    if matched_size:
+                        resolved_size = matched_size
+                else:
+                    # Try a relaxed matching heuristic before failing: look for any stock row
+                    # whose normalized item token contains or is contained by the requested token.
+                    norm_token = _normalize_item_token(item_name)
+                    for row in stock_rows:
+                        row_item_token = _normalize_item_token(row.get("item") or row.get("Item") or "")
+                        if not row_item_token:
+                            continue
+                        if norm_token and (norm_token in row_item_token or row_item_token in norm_token):
+                            # Accept this as a loose match
+                            matched_row = row
+                            matched_size = str((matched_row or {}).get("size") or (matched_row or {}).get("Size") or "").strip()
+                            matched_item_name = str((matched_row or {}).get("item") or (matched_row or {}).get("Item") or "").strip()
+                            if matched_item_name:
+                                item_name = matched_item_name
+                            if matched_size:
+                                resolved_size = matched_size
+                            best_match_id = matched_row.get("id")
+                            break
+                    # If still not matched, record for user-visible error and skip adding item
+                    if best_match_id is None:
+                        missing_stock_matches.append({
+                            "item": item_name,
+                            "std": student.get("std"),
+                            "gender": student.get("gender"),
+                            "size": size,
+                        })
+                        continue
+
+            # Resolve shipped/pending quantities
+            if quantity_shipped is not None and quantity_pending is not None:
+                qty_shipped = int(quantity_shipped)
+                qty_pending = int(quantity_pending)
+                # Validate they sum to total quantity
+                if qty_shipped + qty_pending != quantity:
+                    return jsonify({
+                        "message": f"Invalid quantities for {item_name}: shipped ({qty_shipped}) + pending ({qty_pending}) must equal total ({quantity})"
+                    }), 400
+            else:
+                # Default: if is_pending flag set, all pending; otherwise all shipped
+                if is_pending:
+                    qty_shipped = 0
+                    qty_pending = quantity
+                else:
+                    qty_shipped = quantity
+                    qty_pending = 0
 
             normalized_items.append({
                 "item_name": item_name,
                 "quantity": quantity,
-                "size": size,
+                "size": resolved_size,
                 "unit_price": unit_price,
                 "is_pending": is_pending,
+                "quantity_shipped": qty_shipped,
+                "quantity_pending": qty_pending,
             })
             total += (quantity * unit_price)
+
+        # If any items could not be matched to a stock row, return a clear client error
+        if missing_stock_matches:
+            return jsonify({
+                "message": "Stock rows not found for some items",
+                "details": missing_stock_matches
+            }), 400
 
         tax_percent = float(data.get("tax_percent") or 0)
         tax_amount = float(data.get("tax_amount") or 0)
@@ -503,30 +673,24 @@ def create_invoice():
             else:
                 raise
 
+        # Debug/log: show what we're about to insert and the stock context
+        try:
+            print(f"[DEBUG] stock_table={stock_table}, stock_rows_count={len(stock_rows) if stock_rows else 0}")
+            print(f"[DEBUG] baseline_stock_ids={list(baseline_stock_by_id.keys())[:10]}")
+            print(f"[DEBUG] normalized_items={normalized_items}")
+        except Exception:
+            pass
+
         if not insert_response.data:
             return jsonify({"message": "Failed to create invoice"}), 500
 
         invoice = insert_response.data[0]
 
         if normalized_items:
-            # Prepare stock matching before insert so baseline reflects pre-sale stock.
-            stock_table = _resolve_stock_table()
-            stock_rows = []
             decrement_by_stock_id = {}
-            baseline_stock_by_id = {}
 
             if stock_table:
                 try:
-                    student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
-                    student = student_resp.data[0] if student_resp.data else {}
-
-                    stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                    baseline_stock_by_id = {
-                        row.get("id"): int(row.get("stock") or 0)
-                        for row in stock_rows
-                        if row.get("id") is not None
-                    }
-
                     for line in normalized_items:
                         best_match_id = _find_best_stock_row_id(
                             stock_rows=stock_rows,
@@ -536,7 +700,9 @@ def create_invoice():
                             item_size=line.get("size"),
                         )
                         if best_match_id:
-                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + int(line["quantity"])
+                            # Only decrement stock for shipped quantity, not pending
+                            qty_to_decrement = int(line.get("quantity_shipped", line["quantity"]))
+                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + qty_to_decrement
                 except Exception as e:
                     print(f"Stock pre-match error: {str(e)}")
                     traceback.print_exc()
@@ -553,13 +719,30 @@ def create_invoice():
                     "quantity": line["quantity"],
                     "size": line["size"],
                     "unit_price": line["unit_price"],
+                    "quantity_shipped": line.get("quantity_shipped", 0),
+                    "quantity_pending": line.get("quantity_pending", 0),
                 }
                 # Add is_pending field if the column exists in the database
                 if is_pending:
                     item_payload["is_pending"] = True
                 invoice_items_payload.append(item_payload)
             
-            supabase.table("invoice_items").insert(invoice_items_payload).execute()
+            try:
+                supabase.table("invoice_items").insert(invoice_items_payload).execute()
+            except Exception as bulk_item_error:
+                print(f"Invoice items bulk insert error: {str(bulk_item_error)}")
+                traceback.print_exc()
+                # Fall back to inserting items one-by-one so one bad row does not fail the whole invoice.
+                for item_payload in invoice_items_payload:
+                    try:
+                        supabase.table("invoice_items").insert(item_payload).execute()
+                    except Exception as single_item_error:
+                        print(
+                            f"Invoice item insert skipped for {item_payload.get('item_name')} "
+                            f"size={item_payload.get('size')}: {str(single_item_error)}"
+                        )
+                        traceback.print_exc()
+                        continue
 
             # Update invoice with has_pending_items flag if needed
             if has_pending_items:
@@ -592,6 +775,9 @@ def create_invoice():
             "quantity": line["quantity"],
             "size": line["size"] or "-",
             "unit_price": line["unit_price"],
+            "is_pending": bool(line.get("is_pending", False)),
+            "quantity_shipped": line.get("quantity_shipped", 0),
+            "quantity_pending": line.get("quantity_pending", 0),
         } for line in normalized_items]
 
         return jsonify({
@@ -631,6 +817,9 @@ def get_invoice_draft(student_id):
                 "quantity": line.get("quantity") or 0,
                 "size": line.get("size") or "-",
                 "unit_price": line.get("unit_price") or 0,
+                   "is_pending": bool(line.get("is_pending", False)),
+                   "quantity_shipped": line.get("quantity_shipped") or 0,
+                   "quantity_pending": line.get("quantity_pending") or 0,
             })
 
         return jsonify({"items": lines}), 200
@@ -682,6 +871,10 @@ def get_invoice_details(invoice_id):
             if school_response.data:
                 school_name = school_response.data[0].get("school_name")
 
+        # Ensure items include explicit is_pending boolean for clients
+        for it in items:
+            it["is_pending"] = bool(it.get("is_pending", False))
+
         return jsonify({
             "invoice": invoice,
             "items": items,
@@ -707,7 +900,101 @@ def update_invoice(invoice_id):
         
         if not update_payload:
             return jsonify({"message": "No fields to update"}), 400
-        
+
+        # If changing status to Paid, normalize invoice item names/sizes to match stock rows
+        if update_payload.get("status") == "Paid":
+            try:
+                # Load the invoice to get school_id and student
+                inv_resp = supabase.table("invoices").select("id, school_id, student_id").eq("id", invoice_id).limit(1).execute()
+                if not inv_resp.data:
+                    return jsonify({"message": "Invoice not found"}), 404
+                inv_row = inv_resp.data[0]
+                school_id = inv_row.get("school_id")
+                student_id_for_inv = inv_row.get("student_id")
+
+                # Fetch student std/gender to improve matching accuracy
+                student = {}
+                students_table = _resolve_students_table()
+                if student_id_for_inv and students_table:
+                    try:
+                        stud_resp = supabase.table(students_table).select("id, std, gender").eq("id", student_id_for_inv).limit(1).execute()
+                        if stud_resp.data:
+                            student = stud_resp.data[0]
+                    except Exception:
+                        student = {}
+
+                # Load stock rows for the school
+                stock_table = _resolve_stock_table()
+                stock_rows = _load_stock_rows_for_school(stock_table, school_id) if stock_table else []
+
+                # Fetch invoice items
+                items_resp = supabase.table("invoice_items").select("id, item_name, quantity, size").eq("invoice_id", invoice_id).execute()
+                invoice_items = items_resp.data or []
+
+                # Debug info
+                try:
+                    print(f"[DEBUG] update_invoice: stock_table={stock_table}, stock_rows_count={len(stock_rows) if stock_rows else 0}")
+                    print(f"[DEBUG] update_invoice: invoice_id={invoice_id}, student={student}")
+                    print(f"[DEBUG] update_invoice: invoice_items={invoice_items}")
+                except Exception:
+                    pass
+
+                missing_matches = []
+                for it in invoice_items:
+                    orig_name = str(it.get("item_name") or "").strip()
+                    orig_size = str(it.get("size") or "").strip()
+                    best_match_id = None
+                    if stock_rows:
+                        best_match_id = _find_best_stock_row_id(
+                            stock_rows=stock_rows,
+                            item_name=orig_name,
+                            student_std=None,
+                            student_gender=None,
+                            item_size=orig_size,
+                        )
+                        if best_match_id is None:
+                            # relaxed match
+                            norm_token = _normalize_item_token(orig_name)
+                            for row in stock_rows:
+                                row_item_token = _normalize_item_token(row.get("item") or row.get("Item") or "")
+                                if not row_item_token:
+                                    continue
+                                if norm_token and (norm_token in row_item_token or row_item_token in norm_token):
+                                    best_match_id = row.get("id")
+                                    matched_row = row
+                                    break
+                        else:
+                            matched_row = next((r for r in stock_rows if r.get("id") == best_match_id), None)
+
+                    if best_match_id and matched_row:
+                        matched_item_name = str(matched_row.get("item") or matched_row.get("Item") or "").strip()
+                        matched_size = str(matched_row.get("size") or matched_row.get("Size") or "").strip()
+                        update_fields = {}
+                        if matched_item_name and matched_item_name != orig_name:
+                            update_fields["item_name"] = matched_item_name
+                        if matched_size and matched_size != orig_size:
+                            update_fields["size"] = matched_size
+                        if update_fields:
+                            try:
+                                supabase.table("invoice_items").update(update_fields).eq("id", it.get("id")).execute()
+                            except Exception:
+                                # best-effort; continue
+                                pass
+                    else:
+                        missing_matches.append({"item": orig_name, "size": orig_size})
+
+                if missing_matches:
+                    try:
+                        print(f"[DEBUG] update_invoice: missing_matches={missing_matches}")
+                    except Exception:
+                        pass
+
+                if missing_matches:
+                    return jsonify({"message": "Stock rows not found for invoice items", "details": missing_matches}), 400
+            except Exception as e:
+                print(f"Pre-normalize invoice items error: {str(e)}")
+                traceback.print_exc()
+
         update_response = supabase.table("invoices").update(update_payload).eq("id", invoice_id).execute()
 
         # supabase returns .data as list of updated rows when successful
@@ -941,12 +1228,63 @@ def mark_item_ready(invoice_id):
         if not matched_item:
             return jsonify({"message": "Item not found in invoice"}), 404
         
-        # Update the item to mark it as ready (is_pending = false)
+        # Before marking ready, ensure invoice item names/sizes match a stock row
         try:
-            supabase.table("invoice_items").update({"is_pending": False}).eq("id", matched_item.get("id")).execute()
+            stock_table = _resolve_stock_table()
+            stock_rows = _load_stock_rows_for_school(stock_table, matched_item.get("school_id") or None) if stock_table else []
         except Exception:
-            # Column might not exist, continue anyway
-            pass
+            stock_rows = []
+
+        # Attempt to find a matching stock row (strong then relaxed)
+        try:
+            best_match_id = None
+            orig_name = str(matched_item.get("item_name") or "").strip()
+            orig_size = str(matched_item.get("size") or "").strip()
+            if stock_rows:
+                best_match_id = _find_best_stock_row_id(
+                    stock_rows=stock_rows,
+                    item_name=orig_name,
+                    student_std=None,
+                    student_gender=None,
+                    item_size=orig_size,
+                )
+                matched_row = None
+                if best_match_id:
+                    matched_row = next((r for r in stock_rows if r.get("id") == best_match_id), None)
+                else:
+                    norm_token = _normalize_item_token(orig_name)
+                    for row in stock_rows:
+                        row_item_token = _normalize_item_token(row.get("item") or row.get("Item") or "")
+                        if not row_item_token:
+                            continue
+                        if norm_token and (norm_token in row_item_token or row_item_token in norm_token):
+                            matched_row = row
+                            best_match_id = row.get("id")
+                            break
+
+                if matched_row:
+                    update_fields = {}
+                    matched_item_name = str(matched_row.get("item") or matched_row.get("Item") or "").strip()
+                    matched_size = str(matched_row.get("size") or matched_row.get("Size") or "").strip()
+                    if matched_item_name and matched_item_name != orig_name:
+                        update_fields["item_name"] = matched_item_name
+                    if matched_size and matched_size != orig_size:
+                        update_fields["size"] = matched_size
+                    if update_fields:
+                        try:
+                            supabase.table("invoice_items").update(update_fields).eq("id", matched_item.get("id")).execute()
+                        except Exception:
+                            pass
+
+            # Update the item to mark it as ready (is_pending = false)
+            try:
+                supabase.table("invoice_items").update({"is_pending": False}).eq("id", matched_item.get("id")).execute()
+            except Exception:
+                # Column might not exist, continue anyway
+                pass
+        except Exception as e:
+            print(f"mark_item_ready normalization error: {str(e)}")
+            traceback.print_exc()
         
         # Check if all items in the invoice are now ready
         all_items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()

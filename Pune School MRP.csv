@@ -1,0 +1,111 @@
+Standard,Item,size,Price,Stock,Gender
+1,Shirt,6,580,300,
+1,Pant,26,590,300,boy
+1,Skirt,16,590,300,girl
+1,Blazer,6,1575,300,
+1,PT suit,26,1200,300,
+1,Tie,12,120,300,
+1,Belt,26,150,300,
+1,PT Socks,4,90,300,
+1,Socks,4,90,300,
+1,Hair Band,,25,300,girl
+1,Hair Belt,,25,300,girl
+2,Shirt,7,600,300,
+2,Pant,28,615,300,boy
+2,Skirt,18,615,300,girl
+2,Blazer,6,1575,300,
+2,PT Suit,28,1225,300,
+2,Tie,12,120,300,
+2,Belt,26,150,300,
+2,PT Socks,4,90,300,
+2,Socks,4,90,300,
+2,Hair Band,,25,300,girl
+2,Hair Belt,,25,300,girl
+3,Shirt,8,630,300,
+3,Pant,30,650,300,boy
+3,Skirt,18,650,300,girl
+3,Blazer,8,1650,300,
+3,PT Suit,30,1225,300,
+3,Tie,15,120,300,
+3,Belt,30,150,300,
+3,PT Socks,4,90,300,
+3,Socks,4,90,300,
+3,Hair Band,,25,300,girl
+3,Hair Belt,,25,300,girl
+4,Shirt,8,665,300,
+4,Pant,30,700,300,boy
+4,Skirt,20,700,300,girl
+4,Blazer,8,1650,300,
+4,PT Suit,30,1275,300,
+4,Tie,15,120,300,
+4,Belt,30,150,300,
+4,PT  Socks,5,100,300,
+4,Socks,5,100,300,
+4,Hair Belt,,25,300,girl
+4,Hair Band,,25,300,girl
+5,Shirt,10,680,300,
+5,Pant,32,700,300,boy
+5,Skirt,20,700,300,girl
+5,Blazer,10,1720,300,
+5,PT Suit,32,1325,300,
+5,Tie,48,120,300,
+5,Belt,30,150,300,
+5,PT Socks,5,100,300,
+5,Socks,5,100,300,
+5,Hair Band,,25,300,girl
+5,Hair Belt,,25,300,girl
+6,Shirt,12,700,300,
+6,Pant,34,710,300,boy
+6,Skirt,22,710,300,girl
+6,Blazer,10,1720,300,
+6,PT Suit,34,1350,300,
+6,Tie,48,120,300,
+6,Belt,30,150,300,
+6,PT Socks,5,100,300,
+6,Socks,5,120,300,
+6,Hair Band,,25,300,girl
+6,Hair Belt,,25,300,girl
+7,Shirt,14,700,300,
+7,Pant,36,760,300,boy
+7,Skirt,24,760,300,girl
+7,Blazer,12,1770,300,
+7,PT Suit,36,1425,300,
+7,Tie,48,120,300,
+7,Belt,38,150,300,
+7,PT Socks,6,100,300,
+7,Socks,6,120,300,
+7,Hair Band,,25,300,girl
+7,Hair Belt,,25,300,girl
+8,Shirt,16,725,300,
+8,Pant,38,780,300,boy
+8,Pant,38,780,300,girl
+8,Blazer,14,1800,300,
+8,PT Suit,38,1450,300,
+8,Tie,48,120,300,
+8,Belt,38,150,300,
+8,PT Socks,8,100,300,
+8,socks,8,120,300,
+8,Hair Band,,25,300,girl
+8,Hair Belt,,25,300,girl
+9,Shirt ,18,750,300,
+9,Pant,40,800,300,boy
+9,Pant,40,800,300,girl
+9,Blazer,14,1800,300,
+9,PT Suit,40,1520,300,
+9,Tie,48,120,300,
+9,Belt,40,150,300,
+9,PT Socks,8,100,300,
+9,Socks,8,120,300,
+9,Hair Band,,25,300,girl
+9,Hair Belt,,25,300,girl
+10,Shirt,20,750,300,
+10,Pant,42,820,300,boy
+10,Pant,42,820,300,girl
+10,Blazer,14,1900,300,
+10,PT Suit,42,1550,300,
+10,Tie,48,120,300,
+10,Belt,42,150,300,
+10,PT Socks ,8,100,300,
+10,Socks,8,120,300,
+10,Hair Band,,25,300,girl
+10,Hair Belt,,25,300,girl

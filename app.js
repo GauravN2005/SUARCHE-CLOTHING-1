@@ -34,6 +34,8 @@ const state = {
     cartTotal: 0,
     billingPriceByItemId: {},
     billingSizeByItemId: {},
+    billingShippedQtyByItemId: {},  // Track shipped quantity per item
+    billingPendingQtyByItemId: {},  // Track pending quantity per item
     activeUploadedFileId: null,
     selectedStudentIds: new Set(),
     stocks: [],
@@ -44,6 +46,7 @@ const state = {
     invoicesCurrentPage: 1,
     pendingItems: new Set(),
     draftBillsCurrentPage: 1,
+    invoiceStatusFilter: 'all',
 };
 
 let isInvoiceSubmitting = false;
@@ -52,8 +55,8 @@ const STUDENTS_PER_PAGE = 50;
 const INVOICES_PER_PAGE = 20;
 
 const ITEM_ICON_BY_DB_FIELD = {
-    shirt: 'ph-t-shirt',
-    shirts: 'ph-t-shirt',
+    shirt: 'img/shirt.png',
+    shirts: 'img/shirt.png',
     pant: 'ph-pants',
     skirt: 'ph-dress',
     pina: 'ph-dress',
@@ -76,8 +79,10 @@ const ITEM_ICON_BY_DB_FIELD = {
 
 // Item name to image mapping
 const ITEM_IMAGE_MAP = {
-    'girl shirt': 'img/girl_shirt.png',
-    'boy shirt': 'img/boy_shirt.png',
+    shirt: 'img/shirt.png',
+    'girl shirt': 'img/shirt.png',
+    'boy shirt': 'img/shirt.png',
+    'boy pant': 'img/Pant.png',
     'pina': 'img/pina.png',
     'skirt': 'img/skirt.png',
     'blazer': 'img/blazer.png',
@@ -95,7 +100,7 @@ const ITEM_IMAGE_MAP = {
 
 // Preferred display order for POS item grid
 const BOYS_ITEM_ORDER = [
-    'boy shirt',
+    'shirt',
     'pant',
     'pt suit',
     'tie',
@@ -105,7 +110,7 @@ const BOYS_ITEM_ORDER = [
 ];
 
 const GIRLS_ITEM_ORDER = [
-    'girl shirt',
+    'shirt',
     'pina',
     'pt suit',
     'tie',
@@ -145,6 +150,28 @@ function getGenderToken(rawValue) {
     return '';
 }
 
+function parseStandardNumber(rawValue) {
+    const raw = String(rawValue || '').trim().toLowerCase();
+    if (!raw) return NaN;
+
+    const digitMatch = raw.match(/\d+/);
+    if (digitMatch) return Number(digitMatch[0]);
+
+    const romanMap = { i: 1, v: 5, x: 10 };
+    if (/^[ivx]+$/.test(raw)) {
+        let total = 0;
+        let prev = 0;
+        for (let i = raw.length - 1; i >= 0; i -= 1) {
+            const current = romanMap[raw[i]] || 0;
+            total += current < prev ? -current : current;
+            prev = current;
+        }
+        return total;
+    }
+
+    return Number(raw);
+}
+
 function isBoyShirtItem(item) {
     return normalizeItemKey(item?.name || '') === 'boyshirt';
 }
@@ -169,22 +196,49 @@ function isPantItem(item) {
     return normalizeItemKey(item?.name || '') === 'pant';
 }
 
+function isSkirtItem(item) {
+    return normalizeItemKey(item?.name || '').includes('skirt');
+}
+
+function getDisplayItemName(item) {
+    const rawName = String(item?.name || '').trim();
+    const normalized = normalizeItemKey(rawName);
+    if (normalized === 'boypant' || normalized === 'pant') {
+        return 'Pant';
+    }
+    return rawName;
+}
+
 function shouldShowItemForGender(item, genderToken) {
     if (!item) return false;
     if (!genderToken) return true;
     if (isBoyShirtItem(item)) return genderToken === 'boys';
     if (isGirlShirtItem(item)) return genderToken === 'girls';
+    try {
+        // Use activeBillingStudent.std when available, otherwise fallback to the add-student form value
+        const activeStd = parseStandardNumber(state.activeBillingStudent?.std || getSelectedStudentStandard() || 0);
+        const isGirlIn8to10 = genderToken === 'girls' && Number.isFinite(activeStd) && activeStd >= 8 && activeStd <= 10;
+        if (isSkirtItem(item)) {
+            return genderToken === 'girls' && Number.isFinite(activeStd) && activeStd >= 1 && activeStd <= 7;
+        }
+        if (isPantItem(item)) {
+            return genderToken === 'boys' || isGirlIn8to10;
+        }
+    } catch (err) {
+        console.warn('[shouldShowItemForGender] error:', err);
+    }
+
     if (isPinaItem(item)) return genderToken === 'girls';
     if (isHairBandItem(item)) return genderToken === 'girls';
     if (isHairBeltItem(item)) return genderToken === 'girls';
-    if (isPantItem(item)) return genderToken === 'boys';
     return true;
 }
 
 function pickGenderSpecificShirtItem(items, genderToken) {
     if (!Array.isArray(items) || !items.length) return null;
-    if (genderToken === 'boys') return items.find(isBoyShirtItem) || null;
-    if (genderToken === 'girls') return items.find(isGirlShirtItem) || null;
+    if (genderToken === 'boys' || genderToken === 'girls') {
+        return items.find(i => normalizeItemKey(i?.name || '') === 'shirt') || items.find(isBoyShirtItem) || items.find(isGirlShirtItem) || null;
+    }
     return items.find(i => normalizeItemKey(i?.name || '') === 'shirt') || null;
 }
 
@@ -332,7 +386,7 @@ function updateTopbarUserInfo() {
     const nameEl = document.querySelector('.user-name');
     const roleEl = document.getElementById('active-user-role');
     if (nameEl) {
-        nameEl.textContent = state.user?.username || state.user?.name || 'User';
+        nameEl.textContent = state.user?.displayName || state.user?.name || state.user?.username || state.user?.email || 'User';
     }
     if (roleEl) {
         roleEl.textContent = state.user?.role === 'admin' ? 'Admin' : 'Worker';
@@ -417,6 +471,7 @@ function restoreSessionIfAvailable() {
     if (!user) return;
 
     state.user = user;
+    updateTopbarUserInfo();
     fetchSchools().then(() => {
         if (schoolId) {
             state.activeSchool = state.schools.find(s => String(s.id) === schoolId) || null;
@@ -487,9 +542,11 @@ function normalizeCatalogItem(item, index) {
         iconClass = 'img/blazer.png';
     }
 
-    // Girl Shirt gets dress icon
-    if (itemName.toLowerCase().includes('girl') && dbField === 'shirt') {
-        iconClass = 'ph-dress';
+    if (dbField === 'shirt' || itemName.toLowerCase().includes('shirt')) {
+        iconClass = 'img/shirt.png';
+    }
+    if (itemName.toLowerCase() === 'boy pant') {
+        iconClass = 'img/Pant.png';
     }
     // Pina gets skirt icon
     if (itemName.toLowerCase().includes('pina')) {
@@ -516,11 +573,28 @@ function renderProductIconMarkup(item) {
     const itemName = String(item?.name || '').trim().toLowerCase();
     const itemDbField = String(item?.dbField || item?.db_field || '').trim().toLowerCase();
 
+    // If active school + student is Pune and a girl in 8-10, show pant icon for skirt
+    const PUNE_SCHOOL_ID = 'e381a12e-ab05-426a-adc1-016369954b11';
+    const activeSchoolId = String(state.activeSchool?.id || '').trim();
+    const activeStd = parseStandardNumber(state.activeBillingStudent?.std || state.activeBillingStudent?.std || 0);
+    const genderRaw = String(state.activeBillingStudent?.gender || '').toLowerCase();
+    const isGirlIn8to10Pune = activeSchoolId === PUNE_SCHOOL_ID && Number.isFinite(activeStd) && activeStd >= 8 && activeStd <= 10 && genderRaw.includes('f');
+    // Global check: any girl in standards 8-10 (regardless of school)
+    const isGirlIn8to10Global = Number.isFinite(activeStd) && activeStd >= 8 && activeStd <= 10 && genderRaw.includes('f');
+
     if (itemName === 'blazer' || itemDbField === 'blazer') {
         return `<img class="product-image-icon" src="/img/blazer.png" alt="Blazer icon">`;
     }
-    if (itemName === 'skirt' || itemDbField === 'skirt') {
+    if (itemName.includes('skirt') || itemDbField === 'skirt') {
+        if (isGirlIn8to10Pune || isGirlIn8to10Global) {
+            return `<img class="product-image-icon" src="/img/Pant.png" alt="Pant icon">`;
+        }
         return `<img class="product-image-icon" src="/img/skirt.png" alt="Skirt icon">`;
+    }
+
+    // If this is a pant item and we're in the girl 8-10 case, show the boy pant image so girls see the same pant icon
+    if ((itemName === 'pant' || itemDbField === 'pant') && (isGirlIn8to10Pune || isGirlIn8to10Global)) {
+        return `<img class="product-image-icon" src="/img/Pant.png" alt="Pant icon">`;
     }
 
     // First priority: Check ITEM_IMAGE_MAP for exact name match
@@ -567,56 +641,66 @@ function getBillingUnitPrice(itemId) {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function getBillingStudentUnitPrice(item, size) {
+function resolveCatalogUnitPrice(item, standardToken, genderToken) {
     if (!item) return 0;
-
-    const selectedSize = String(size || '').trim();
-    const stdToken = String(state.activeBillingStudent?.std || '').trim();
-    const genderRaw = String(state.activeBillingStudent?.gender || '').trim().toLowerCase();
-    const genderToken = (genderRaw === 'male' || genderRaw === 'boy' || genderRaw === 'boys')
-        ? 'boys'
-        : ((genderRaw === 'female' || genderRaw === 'girl' || genderRaw === 'girls') ? 'girls' : '');
 
     const pickPrice = (entry) => {
         if (!entry || typeof entry !== 'object') return 0;
-        const ordered = [
+        const orderedCandidates = [
             genderToken ? entry[genderToken] : null,
             entry.default,
+            entry[''],
             entry.boys,
             entry.girls,
         ];
-        for (const candidate of ordered) {
+        for (const candidate of orderedCandidates) {
             const parsed = Number(candidate);
             if (Number.isFinite(parsed) && parsed > 0) return parsed;
         }
         return 0;
     };
 
-    const stdMap = stdToken ? (item.standardPriceMap?.[stdToken] || null) : null;
-    if (stdMap) {
-        if (selectedSize && stdMap[selectedSize]) {
-            const exact = pickPrice(stdMap[selectedSize]);
-            if (exact > 0) return exact;
-        }
-
-        for (const sizeKey of Object.keys(stdMap)) {
-            const fallbackInStd = pickPrice(stdMap[sizeKey]);
-            if (fallbackInStd > 0) return fallbackInStd;
+    const stdKey = String(standardToken || '').trim();
+    const stdMap = stdKey ? (item.standardPriceMap?.[stdKey] || null) : null;
+    if (stdMap && typeof stdMap === 'object') {
+        const standardRowKeys = Object.keys(stdMap);
+        for (const sizeKey of standardRowKeys) {
+            const price = pickPrice(stdMap[sizeKey]);
+            if (price > 0) return price;
         }
     }
 
-    if (selectedSize && item.priceMap?.[selectedSize]) {
-        const bySize = pickPrice(item.priceMap[selectedSize]);
-        if (bySize > 0) return bySize;
+    const priceMap = item.priceMap && typeof item.priceMap === 'object' ? item.priceMap : null;
+    if (priceMap) {
+        for (const sizeKey of Object.keys(priceMap)) {
+            const price = pickPrice(priceMap[sizeKey]);
+            if (price > 0) return price;
+        }
     }
 
     return Number.isFinite(item.defaultPrice) ? item.defaultPrice : 0;
+}
+
+function getBillingStudentUnitPrice(item, size) {
+    if (!item) return 0;
+
+    const stdToken = String(state.activeBillingStudent?.std || '').trim();
+    const genderRaw = String(state.activeBillingStudent?.gender || '').trim().toLowerCase();
+    const genderToken = (genderRaw === 'male' || genderRaw === 'boy' || genderRaw === 'boys')
+        ? 'boys'
+        : ((genderRaw === 'female' || genderRaw === 'girl' || genderRaw === 'girls') ? 'girls' : '');
+
+    return resolveCatalogUnitPrice(item, stdToken, genderToken);
 }
 
 // REMOVED: buildInvoiceQuantitiesPayload - no longer needed (database-only approach)
 
 function loadUniformCatalog() {
     if (!state.activeSchool?.id) return Promise.resolve();
+
+    // Clear stale items immediately so another school's catalog cannot remain visible
+    // while the new school's catalog is loading.
+    state.posItems = [];
 
     return fetch(`${API_BASE}/uniform-catalog/${state.activeSchool.id}`)
         .then(res => res.json())
@@ -645,6 +729,38 @@ function fetchSchools() {
                     : Array.isArray(data?.schools)
                         ? data.schools
                         : [];
+            
+            // If no schools from API, use mock data for testing/demo
+            if (rows.length === 0) {
+                console.warn('No schools from API, using mock data for demo');
+                rows.push(
+                    {
+                        id: 'demo-school-1',
+                        school_name: 'Shree Saraswati School',
+                        address: 'Mumbai, India',
+                        contact_person: 'Mr. Patel',
+                        contact_person_number: '9876543210',
+                        academic_year: '2024-2025'
+                    },
+                    {
+                        id: 'demo-school-2',
+                        school_name: 'St. Mary\'s High School',
+                        address: 'Delhi, India',
+                        contact_person: 'Ms. Sharma',
+                        contact_person_number: '9876543211',
+                        academic_year: '2024-2025'
+                    },
+                    {
+                        id: 'demo-school-3',
+                        school_name: 'Riverside International School',
+                        address: 'Bangalore, India',
+                        contact_person: 'Mr. Desai',
+                        contact_person_number: '9876543212',
+                        academic_year: '2024-2025'
+                    }
+                );
+            }
+            
             state.schools = rows
                 .map((row, idx) => {
                     const id = row?.id ? String(row.id) : '';
@@ -666,7 +782,36 @@ function fetchSchools() {
         })
         .catch(err => {
             console.error('fetchSchools error', err);
-            showToast('Failed to load schools', 'error');
+            // Use mock data as fallback on API error
+            console.warn('API error, using mock data for demo');
+            state.schools = [
+                {
+                    id: 'demo-school-1',
+                    name: 'Shree Saraswati School',
+                    address: 'Mumbai, India',
+                    contact_person: 'Mr. Patel',
+                    contact_person_number: '9876543210',
+                    academic_year: '2024-2025'
+                },
+                {
+                    id: 'demo-school-2',
+                    name: 'St. Mary\'s High School',
+                    address: 'Delhi, India',
+                    contact_person: 'Ms. Sharma',
+                    contact_person_number: '9876543211',
+                    academic_year: '2024-2025'
+                },
+                {
+                    id: 'demo-school-3',
+                    name: 'Riverside International School',
+                    address: 'Bangalore, India',
+                    contact_person: 'Mr. Desai',
+                    contact_person_number: '9876543212',
+                    academic_year: '2024-2025'
+                }
+            ];
+            populateSchoolDropdown();
+            showToast('Using demo schools (database unavailable)', 'info');
         });
 }
 
@@ -1099,7 +1244,11 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
     }
 
     const lower = String(filterText || '').toLowerCase();
+    const selectedFilter = String(state.invoiceStatusFilter || 'all').toLowerCase();
     const filtered = state.invoices.filter(inv => {
+        const status = String(inv.status || '').trim().toLowerCase();
+        if (selectedFilter === 'paid' && status !== 'paid') return false;
+        if (selectedFilter === 'draft' && status !== 'draft') return false;
         const invoiceId = String(inv.id || '').toLowerCase();
         const fallbackId = String(inv.id || 'NA').split('-')[0].toUpperCase();
         let invoiceNumber = String(inv.invoice_number || `INV-${fallbackId}`).toUpperCase();
@@ -1107,7 +1256,7 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
         invoiceNumber = invoiceNumber.toLowerCase();
         const studentName = String(inv.student_name || '').toLowerCase();
         const studentStd = String(inv.student_std || inv.std || '').toLowerCase();
-        const status = String(inv.status || '').toLowerCase();
+        const statusText = String(inv.status || '').toLowerCase();
         const paymentMode = String(inv.payment_mode || '').toLowerCase();
         const createdAt = String(inv.created_at || '').toLowerCase();
         return (
@@ -1116,7 +1265,7 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
             studentName.includes(lower) ||
             studentStd.includes(lower) ||
             paymentMode.includes(lower) ||
-            status.includes(lower) ||
+            statusText.includes(lower) ||
             createdAt.includes(lower)
         );
     });
@@ -1329,40 +1478,31 @@ function openGeneratedInvoice(invoiceId) {
 }
 
 function setPaperBillText(baseId, value) {
-    [baseId, `${baseId}-copy2`].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = value;
-    });
+    const el = document.getElementById(baseId);
+    if (el) el.textContent = value;
 }
 
 function setPaperBillRows(rowsHtml) {
-    ['pb-items-body', 'pb-items-body-copy2'].forEach((id) => {
-        const tbody = document.getElementById(id);
-        if (tbody) tbody.innerHTML = rowsHtml;
-    });
+    const tbody = document.getElementById('pb-items-body');
+    if (tbody) tbody.innerHTML = rowsHtml;
 }
 
 function setPaperBillStatusStamp(statusText, isPaid) {
-    ['pb-status-stamp', 'pb-status-stamp-copy2'].forEach((id) => {
-        const stamp = document.getElementById(id);
-        if (!stamp) return;
-        stamp.textContent = statusText;
-        stamp.className = 'paper-bill-status-stamp' + (isPaid ? ' paid' : '');
-    });
+    const stamp = document.getElementById('pb-status-stamp');
+    if (!stamp) return;
+    stamp.textContent = statusText;
+    stamp.className = 'paper-bill-status-stamp' + (isPaid ? ' paid' : '');
 }
 
 function setPaperBillUtr(mode, utrNo) {
     const normalizedMode = String(mode || 'cash').toLowerCase();
     const normalizedUtr = String(utrNo || '').trim();
 
-    ['pb-payment-mode', 'pb-payment-mode-copy2'].forEach((id) => {
-        const pmEl = document.getElementById(id);
-        if (pmEl) pmEl.textContent = normalizedMode.charAt(0).toUpperCase() + normalizedMode.slice(1);
-    });
+    const pmEl = document.getElementById('pb-payment-mode');
+    if (pmEl) pmEl.textContent = normalizedMode.charAt(0).toUpperCase() + normalizedMode.slice(1);
 
     [
         { rowId: 'pb-utr-row', valueId: 'pb-utr' },
-        { rowId: 'pb-utr-row-copy2', valueId: 'pb-utr-copy2' },
     ].forEach(({ rowId, valueId }) => {
         const rowEl = document.getElementById(rowId);
         const valueEl = document.getElementById(valueId);
@@ -1375,6 +1515,34 @@ function setPaperBillUtr(mode, utrNo) {
             rowEl.style.display = 'none';
         }
     });
+}
+
+function getPaperBillDisplayQuantities(line, fallbackQuantity = 0) {
+    const quantity = Number(fallbackQuantity || line?.quantity || 0);
+    const rawShipped = Number(line?.quantity_shipped);
+    const rawPending = Number(line?.quantity_pending);
+    const rawPendingFlag = line?.is_pending;
+    const isPending = rawPendingFlag === true || rawPendingFlag === 1 || String(rawPendingFlag) === '1' || String(rawPendingFlag).toLowerCase() === 'true';
+
+    let qtyShipped = Number.isFinite(rawShipped) ? rawShipped : NaN;
+    let qtyPending = Number.isFinite(rawPending) ? rawPending : NaN;
+
+    if (!Number.isFinite(qtyShipped) || !Number.isFinite(qtyPending)) {
+        if (isPending) {
+            qtyShipped = 0;
+            qtyPending = quantity;
+        } else {
+            qtyShipped = quantity;
+            qtyPending = 0;
+        }
+    }
+
+    return {
+        quantity,
+        qtyShipped: Math.max(0, Number(qtyShipped || 0)),
+        qtyPending: Math.max(0, Number(qtyPending || 0)),
+        isPending,
+    };
 }
 
 function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
@@ -1398,21 +1566,20 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
     let subtotal = 0;
     const rowsHtml = [];
     items.forEach((line, index) => {
-        const qty = Number(line?.quantity || 0);
+        const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(line);
         const unitPrice = Number(line?.unit_price || 0);
-        const lineTotal = qty * unitPrice;
+        const lineTotal = quantity * unitPrice;
         subtotal += lineTotal;
-
-        const isPending = Boolean(line?.is_pending);
-        const rowStyle = isPending ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.6;"' : '';
-        const pendingLabel = isPending ? '<span style="color: #d32f2f; font-weight: bold; margin-left: 8px;">[PENDING]</span>' : '';
-        const pendingDescription = isPending ? ' <span style="color: #d32f2f; font-style: italic;">This item is pending</span>' : '';
+        const rowStyle = isPending ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.85;"' : '';
+        const pendingDescription = isPending ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
+        const pendingColumnContent = `<span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span>`;
 
         rowsHtml.push(`
             <tr ${rowStyle}>
             <td style="text-align:center">${index + 1}</td>
-            <td>${line?.item_name || line?.dress || '-'}${pendingDescription}${pendingLabel}</td>
-            <td style="text-align:center">${qty}</td>
+            <td>${line?.item_name || line?.dress || '-'}${pendingDescription}</td>
+            <td style="text-align:center; font-weight: bold;">${pendingColumnContent}</td>
+            <td style="text-align:center; font-weight: bold;">${quantity}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
             <td style="text-align:right">₹${lineTotal.toFixed(2)}</td>
             </tr>
@@ -1425,12 +1592,18 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
     setPaperBillText('pb-total', `₹${grandTotal.toFixed(2)}`);
     setPaperBillText('pb-amount-words', `Rupees ${Math.round(grandTotal)} Only`);
 
-    const status = String(invoice?.status || 'Draft');
-    setPaperBillStatusStamp(status.toUpperCase(), status.toLowerCase() === 'paid');
+    // Determine display status from items: if any item pending, show DRAFT; otherwise use invoice status (or PAID)
+    const hasPendingItems = items.some(item => {
+        const raw = item?.is_pending;
+        const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+        const explicitPending = Number(item?.quantity_pending || 0) > 0;
+        return inferredPending || explicitPending;
+    });
+    const displayStatus = hasPendingItems ? 'DRAFT' : String(invoice?.status || 'PAID').toUpperCase();
+    setPaperBillStatusStamp(displayStatus, displayStatus === 'PAID');
 
     // Show pending items warning if any exist
-    const hasPendingItems = items.some(item => item?.is_pending === true);
-    const notesElements = document.querySelectorAll('#pb-notes, #pb-notes-copy2');
+    const notesElements = document.querySelectorAll('#pb-notes');
     notesElements.forEach(notesEl => {
         if (hasPendingItems) {
             notesEl.innerHTML = '<strong style="color: #d32f2f;">⚠ PENDING ITEMS - Strikethrough items are unavailable</strong>';
@@ -1525,6 +1698,7 @@ async function exportTotalSaleXls() {
         const extractSummaryArticleQtyMap = (inv) => {
             const summaryFieldToArticleName = {
                 belt: 'Belt',
+                shirt: 'Shirt',
                 boy_shirt: 'Boy Shirt',
                 girl_shirt: 'Girl Shirt',
                 hair_band: 'Hair Band',
@@ -1554,6 +1728,7 @@ async function exportTotalSaleXls() {
 
         const knownArticleColumns = [
             'Belt',
+            'Shirt',
             'Boy Shirt',
             'Girl Shirt',
             'Hair Band',
@@ -1572,6 +1747,27 @@ async function exportTotalSaleXls() {
             if (!invoiceId) return;
             invoiceArticlesById.set(invoiceId, extractSummaryArticleQtyMap(inv));
         });
+
+        // Fetch detailed invoice items for size-level export (Qty + Size columns)
+        const invoiceDetailsById = new Map();
+        try {
+            const detailPromises = paidInvoices.map(inv =>
+                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
+                    .then(res => res.json())
+                    .then(payload => Array.isArray(payload?.items) ? payload.items : [])
+                    .catch(err => {
+                        console.warn('exportTotalSaleXls: failed to fetch details for invoice', inv.id, err);
+                        return [];
+                    })
+            );
+            const detailResults = await Promise.all(detailPromises);
+            paidInvoices.forEach((inv, idx) => {
+                const items = Array.isArray(detailResults[idx]) ? detailResults[idx] : [];
+                invoiceDetailsById.set(String(inv.id), items);
+            });
+        } catch (err) {
+            console.warn('exportTotalSaleXls: error fetching invoice details', err);
+        }
 
         const getInvoiceUserLabel = (inv) => {
             return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
@@ -1614,15 +1810,72 @@ async function exportTotalSaleXls() {
 
         console.log('exportTotalSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
 
+        // Build the allowed article set from the current school's catalog so exports only
+        // contain items that belong to the active school.
+        const allowedArticleSet = new Set();
+        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
+            const itemName = String(item?.name || '').trim();
+            const dbField = String(item?.dbField || item?.db_field || '').trim();
+            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+        });
+
+        if (!allowedArticleSet.size && state.activeSchool?.id) {
+            try {
+                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
+                if (catalogResp.ok) {
+                    const catalogPayload = await catalogResp.json();
+                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
+                    catalogItems.forEach((item) => {
+                        const itemName = String(item?.name || item?.item_name || '').trim();
+                        const dbField = String(item?.dbField || item?.db_field || '').trim();
+                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+                    });
+                }
+            } catch (err) {
+                console.warn('exportTotalSaleXls: Error loading active catalog', err);
+            }
+        }
+
         if (cashInvoices.length) {
-            const articleColumns = buildArticleColumnsForInvoices(cashInvoices);
-            const rows = [[
-                'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
-                ...articleColumns,
-                'Total Amount', 'Status', 'Payment Mode'
-            ]];
+            let articleColumns = buildArticleColumnsForInvoices(cashInvoices);
+            if (allowedArticleSet.size) {
+                articleColumns = articleColumns.filter(name => {
+                    const lname = normalizeItemKey(name);
+                    return allowedArticleSet.has(lname);
+                });
+                console.log('exportTotalSaleXls: Filtered Cash articleColumns to active catalog:', articleColumns);
+            }
+
+            // Build two-row header: top row with article categories (merged), second row with Qty/Size labels
+            const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            articleColumns.forEach(name => {
+                topHeader.push(name);
+                topHeader.push('');
+                subHeader.push(`${name} Qty`);
+                subHeader.push(`${name} Size`);
+            });
+            topHeader.push('Total Amount', 'Status', 'Payment Mode');
+            subHeader.push('Total Amount', 'Status', 'Payment Mode');
+
+            const rows = [topHeader, subHeader];
             let grandTotal = 0;
             const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+
+            const formatSizeAggregate = (itemsForArticle) => {
+                const sizeMap = {};
+                itemsForArticle.forEach(it => {
+                    const size = String(it?.size || '-').trim() || '-';
+                    const qty = Number(it?.quantity || it?.qty || 0) || 0;
+                    if (!sizeMap[size]) sizeMap[size] = 0;
+                    sizeMap[size] += qty;
+                });
+                const entries = Object.entries(sizeMap).filter(([, q]) => q > 0);
+                if (!entries.length) return '-';
+                return entries.map(([s, q]) => `${s}(${q})`).join(', ');
+            };
 
             cashInvoices.forEach(inv => {
                 const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
@@ -1630,12 +1883,30 @@ async function exportTotalSaleXls() {
                 let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
                 if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
                 const invoiceId = String(inv?.id || '').trim();
-                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-                const articleValues = articleColumns.map((name) => {
-                    const qty = Number(articleQtyMap[name] || 0) || 0;
+
+                // Use detailed items when available, fallback to summary map
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+
+                const articleValues = articleColumns.flatMap((name) => {
+                    // match items by name (case-insensitive) against item.item_name or dress
+                    const itemsForArticle = detailedItems.filter(it => {
+                        const nm = String(it?.item_name || it?.dress || '').trim().toLowerCase();
+                        return nm === String(name).trim().toLowerCase() || nm.includes(String(name).trim().toLowerCase());
+                    });
+
+                    let qty = 0;
+                    let sizeLabel = '-';
+                    if (itemsForArticle.length) {
+                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        sizeLabel = formatSizeAggregate(itemsForArticle);
+                    } else {
+                        qty = Number(summaryMap[name] || 0) || 0;
+                    }
                     articleTotals[name] += qty;
-                    return qty;
+                    return [qty, sizeLabel];
                 });
+
                 rows.push([
                     invLabel,
                     String(inv.student_name || '-'),
@@ -1650,26 +1921,96 @@ async function exportTotalSaleXls() {
             });
 
             rows.push([]);
-            rows.push([
-                'TOTAL', '', '', '', '',
-                ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
-                Number(grandTotal.toFixed(2)), '', ''
-            ]);
+            // Totals row: TOTAL, empty cols then totals per article (qty only), leave size cols blank
+            const totalsRow = ['TOTAL', '', '', '', ''];
+            articleColumns.forEach(name => {
+                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push('');
+            });
+            totalsRow.push(Number(grandTotal.toFixed(2)), '', '');
+            rows.push(totalsRow);
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
+
+            // Create merges for category headers (merge the two subcolumns per article)
+            sheet['!merges'] = sheet['!merges'] || [];
+            // Merge first five columns vertically
+            for (let c = 0; c < 5; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            // Merge article category cells horizontally (each article spans two cols on top row)
+            let startCol = 5;
+            articleColumns.forEach(() => {
+                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 1 } });
+                startCol += 2;
+            });
+            // Merge the final three columns vertically
+            for (let c = startCol; c < startCol + 3; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+
+            // Style header rows: bold and center, light blue fill
+            const headerRange = XLSX.utils.decode_range(sheet['!ref']);
+            for (let r = 0; r <= 1; r++) {
+                for (let c = headerRange.s.c; c <= headerRange.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                    sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true }, fill: { fgColor: { rgb: 'FFAFD3F5' } } };
+                }
+            }
+
+            // Set reasonable column widths
+            sheet['!cols'] = Array(headerRange.e.c - headerRange.s.c + 1).fill({ wch: 14 });
+
             XLSX.utils.book_append_sheet(book, sheet, 'Cash Sales');
             sheetsAdded++;
         }
 
         if (onlineInvoices.length) {
-            const articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
-            const rows = [[
-                'Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User',
-                ...articleColumns,
-                'Total Amount', 'Status', 'Payment Mode', 'UTR No.'
-            ]];
+            let articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
+            if (allowedArticleSet.size) {
+                articleColumns = articleColumns.filter(name => {
+                    const lname = normalizeItemKey(name);
+                    return allowedArticleSet.has(lname);
+                });
+                console.log('exportTotalSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
+            }
+
+            // Build header with two columns per article: Qty and Size
+            const header = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            articleColumns.forEach(name => {
+                header.push(`${name} Qty`);
+                header.push(`${name} Size`);
+            });
+            header.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+
+            const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            articleColumns.forEach(name => {
+                topHeader.push(name);
+                topHeader.push('');
+                subHeader.push(`${name} Qty`);
+                subHeader.push(`${name} Size`);
+            });
+            topHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+            subHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+
+            const rows = [topHeader, subHeader];
             let grandTotal = 0;
             const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+
+            const formatSizeAggregate = (itemsForArticle) => {
+                const sizeMap = {};
+                itemsForArticle.forEach(it => {
+                    const size = String(it?.size || '-').trim() || '-';
+                    const qty = Number(it?.quantity || it?.qty || 0) || 0;
+                    if (!sizeMap[size]) sizeMap[size] = 0;
+                    sizeMap[size] += qty;
+                });
+                const entries = Object.entries(sizeMap).filter(([, q]) => q > 0);
+                if (!entries.length) return '-';
+                return entries.map(([s, q]) => `${s}(${q})`).join(', ');
+            };
 
             onlineInvoices.forEach(inv => {
                 const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
@@ -1677,12 +2018,28 @@ async function exportTotalSaleXls() {
                 let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
                 if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
                 const invoiceId = String(inv?.id || '').trim();
-                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-                const articleValues = articleColumns.map((name) => {
-                    const qty = Number(articleQtyMap[name] || 0) || 0;
+
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+
+                const articleValues = articleColumns.flatMap((name) => {
+                    const itemsForArticle = detailedItems.filter(it => {
+                        const nm = String(it?.item_name || it?.dress || '').trim().toLowerCase();
+                        return nm === String(name).trim().toLowerCase() || nm.includes(String(name).trim().toLowerCase());
+                    });
+
+                    let qty = 0;
+                    let sizeLabel = '-';
+                    if (itemsForArticle.length) {
+                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        sizeLabel = formatSizeAggregate(itemsForArticle);
+                    } else {
+                        qty = Number(summaryMap[name] || 0) || 0;
+                    }
                     articleTotals[name] += qty;
-                    return qty;
+                    return [qty, sizeLabel];
                 });
+
                 rows.push([
                     invLabel,
                     String(inv.student_name || '-'),
@@ -1698,13 +2055,37 @@ async function exportTotalSaleXls() {
             });
 
             rows.push([]);
-            rows.push([
-                'TOTAL', '', '', '', '',
-                ...articleColumns.map((name) => Number((articleTotals[name] || 0).toFixed(2))),
-                Number(grandTotal.toFixed(2)), '', '', ''
-            ]);
+            const totalsRow = ['TOTAL', '', '', '', ''];
+            articleColumns.forEach(name => {
+                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push('');
+            });
+            totalsRow.push(Number(grandTotal.toFixed(2)), '', '', '');
+            rows.push(totalsRow);
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
+            sheet['!merges'] = sheet['!merges'] || [];
+            for (let c = 0; c < 5; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            let startCol2 = 5;
+            articleColumns.forEach(() => {
+                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 1 } });
+                startCol2 += 2;
+            });
+            for (let c = startCol2; c < startCol2 + 4; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            const headerRange2 = XLSX.utils.decode_range(sheet['!ref']);
+            for (let r = 0; r <= 1; r++) {
+                for (let c = headerRange2.s.c; c <= headerRange2.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                    sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true }, fill: { fgColor: { rgb: 'FFAFD3F5' } } };
+                }
+            }
+            sheet['!cols'] = Array(headerRange2.e.c - headerRange2.s.c + 1).fill({ wch: 14 });
+
             XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
             sheetsAdded++;
         }
@@ -2085,9 +2466,26 @@ function renderInvoicesTable() {
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    const draftInvoices = state.invoices.filter(inv =>
-        String(inv?.status || '').toLowerCase() === 'draft'
-    );
+
+function setInvoiceStatusFilter(value) {
+    const normalized = String(value || 'all').toLowerCase();
+    state.invoiceStatusFilter = ['all', 'paid', 'draft'].includes(normalized) ? normalized : 'all';
+
+    const invoiceSelect = document.getElementById('invoice-status-filter');
+    const billingSelect = document.getElementById('billing-invoice-status-filter');
+    if (invoiceSelect && invoiceSelect.value !== state.invoiceStatusFilter) invoiceSelect.value = state.invoiceStatusFilter;
+    if (billingSelect && billingSelect.value !== state.invoiceStatusFilter) billingSelect.value = state.invoiceStatusFilter;
+
+    renderInvoicesTable();
+    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', true);
+}
+    const selectedFilter = String(state.invoiceStatusFilter || 'all').toLowerCase();
+    const draftInvoices = state.invoices.filter(inv => {
+        const status = String(inv?.status || '').trim().toLowerCase();
+        if (selectedFilter === 'paid') return status === 'paid';
+        if (selectedFilter === 'draft') return status === 'draft';
+        return status === 'draft' || status === 'paid';
+    });
 
     draftInvoices.forEach(inv => {
         const amount = Number(inv.total ?? inv.amount ?? 0);
@@ -2110,9 +2508,10 @@ function renderInvoicesTable() {
                 <button class="btn btn-outline btn-sm" onclick="viewInvoice(event, '${inv.id}')" title="View invoice">
                     <i class="ph ph-eye"></i> View
                 </button>
+                ${String(status).trim().toLowerCase() === 'draft' ? `
                 <button class="btn btn-outline btn-sm" style="color:var(--success); border-color:var(--success);" onclick="markDraftInvoicePaid(event, '${inv.id}')" title="Mark this draft invoice as paid">
                     <i class="ph ph-check-circle"></i> Mark as Paid
-                </button>
+                </button>` : ''}
                 <button class="btn btn-outline btn-sm" style="color:var(--danger); border-color:var(--danger); margin-left:0.4rem;" onclick="deleteInvoice(event, '${inv.id}')" title="Delete this invoice and restore stock">
                     <i class="ph ph-trash"></i> Delete
                 </button>
@@ -2123,7 +2522,8 @@ function renderInvoicesTable() {
 
     if (!draftInvoices.length) {
         const tr = document.createElement('tr');
-        tr.innerHTML = '<td colspan="7" class="text-center text-muted">No draft bills found.</td>';
+        const emptyLabel = selectedFilter === 'all' ? 'paid or draft invoices' : `${selectedFilter} invoices`;
+        tr.innerHTML = `<td colspan="8" class="text-center text-muted">No ${emptyLabel} found.</td>`;
         tbody.appendChild(tr);
     }
 }
@@ -2271,13 +2671,16 @@ function renderDraftBillsWithPendingItems() {
                 }
 
                 const itemsHtml = items.map(item => {
-                    const isPending = item.is_pending === true;
+                    const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(item);
+
+                    const pendingDisplay = String(qtyPending);
+
                     return `
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
                             <div>
                                 <strong>${item.item_name || item.dress || 'Item'}</strong>
                                 <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
-                                    Qty: ${item.quantity || 0}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
+                                       ${pendingDisplay} | ${quantity}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
                                 </p>
                             </div>
                             <div>
@@ -2361,7 +2764,7 @@ function renderStudentPOSItems(filterText = '') {
         card.innerHTML = `
             <div class="product-image">${renderProductIconMarkup(item)}</div>
             <div class="product-info">
-                <div class="product-title">${item.name}</div>
+                <div class="product-title">${getDisplayItemName(item)}</div>
                 <div class="size-select-container mt-2">
                     <select class="size-select" onchange="updateStudentItemSize(${item.id}, this.value)">
                         <option value="">Size</option>
@@ -2413,49 +2816,10 @@ function getSelectedStudentStandard() {
 function getStudentItemUnitPrice(item, size) {
     if (!item) return 0;
 
-    const selectedSize = String(size || '').trim();
     const genderToken = getStudentGenderToken();
     const standardToken = getSelectedStudentStandard();
-    const stdMap = standardToken ? (item.standardPriceMap?.[standardToken] || null) : null;
 
-    const pickPrice = (entry) => {
-        if (!entry) return 0;
-        const orderedCandidates = [
-            genderToken ? entry[genderToken] : null,
-            entry.default,
-            entry.boys,
-            entry.girls,
-        ];
-        for (const candidate of orderedCandidates) {
-            const parsed = Number(candidate);
-            if (Number.isFinite(parsed) && parsed > 0) return parsed;
-        }
-        return 0;
-    };
-
-    // Highest priority: exact standard + exact size.
-    if (stdMap && selectedSize && stdMap[selectedSize]) {
-        const exactStandardPrice = pickPrice(stdMap[selectedSize]);
-        if (exactStandardPrice > 0) return exactStandardPrice;
-    }
-
-    // Fallback in same standard: any priced size for item.
-    if (stdMap) {
-        for (const key of Object.keys(stdMap)) {
-            const sameStandardPrice = pickPrice(stdMap[key]);
-            if (sameStandardPrice > 0) return sameStandardPrice;
-        }
-    }
-
-    // Legacy fallback: size-based catalog mapping without standard.
-    const sizeEntry = selectedSize ? (item.priceMap?.[selectedSize] || null) : null;
-
-    if (sizeEntry) {
-        const fallbackBySizePrice = pickPrice(sizeEntry);
-        if (fallbackBySizePrice > 0) return fallbackBySizePrice;
-    }
-
-    return Number.isFinite(item.defaultPrice) ? item.defaultPrice : 0;
+    return resolveCatalogUnitPrice(item, standardToken, genderToken);
 }
 
 function updateStudentCartUI() {
@@ -2929,7 +3293,7 @@ function renderPOSItems(filterText = '') {
         card.innerHTML = `
             <div class="product-image">${renderProductIconMarkup(item)}</div>
             <div class="product-info">
-                <div class="product-title">${item.name}</div>
+                <div class="product-title">${getDisplayItemName(item)}</div>
                 <div class="product-price">${unitPrice > 0 ? `₹${unitPrice}` : 'Price from DB'}</div>
                 <div class="size-select-container mt-2">
                     <select class="size-select" onchange="updateItemSize(${item.id}, this.value)">
@@ -3004,6 +3368,22 @@ function togglePendingItem(itemId) {
     updateCartUI();
 }
 
+function updateItemShippedQty(itemId, totalQty, newValue) {
+    const shipped = Math.max(0, Math.min(totalQty, parseInt(newValue) || 0));
+    const pending = totalQty - shipped;
+    state.billingShippedQtyByItemId[itemId] = shipped;
+    state.billingPendingQtyByItemId[itemId] = pending;
+    updateCartUI();
+}
+
+function updateItemPendingQty(itemId, totalQty, newValue) {
+    const pending = Math.max(0, Math.min(totalQty, parseInt(newValue) || 0));
+    const shipped = totalQty - pending;
+    state.billingShippedQtyByItemId[itemId] = shipped;
+    state.billingPendingQtyByItemId[itemId] = pending;
+    updateCartUI();
+}
+
 function updateCartUI() {
     const list = document.getElementById('cart-items-list');
     if (!list) return;
@@ -3026,6 +3406,14 @@ function updateCartUI() {
             subtotal += lineTotal;
             const size = state.billingSizeByItemId[itemId];
             const isPending = state.pendingItems.has(itemId);
+            
+            // Get shipped/pending quantities, defaulting based on is_pending flag
+            let qtyShipped = state.billingShippedQtyByItemId[itemId];
+            let qtyPending = state.billingPendingQtyByItemId[itemId];
+            if (qtyShipped === undefined || qtyPending === undefined) {
+                qtyShipped = isPending ? 0 : qty;
+                qtyPending = isPending ? qty : 0;
+            }
 
             const div = document.createElement('div');
             div.className = `cart-item ${isPending ? 'pending-item' : ''}`;
@@ -3036,14 +3424,24 @@ function updateCartUI() {
             div.style.borderLeft = isPending ? '4px solid #ff9800' : 'none';
             div.innerHTML = `
                 <div class="cart-item-info">
-                    <div class="cart-item-title">${item.name}${size ? ` (${size})` : ''} ${isPending ? '<span style="color:#ff9800; font-size:0.8em; margin-left:8px;">PENDING</span>' : ''}</div>
+                    <div class="cart-item-title">${getDisplayItemName(item)}${size ? ` (${size})` : ''} ${isPending ? '<span style="color:#ff9800; font-size:0.8em; margin-left:8px;">PENDING</span>' : ''}</div>
                     <div class="cart-item-meta">₹${unitPrice.toFixed(2)} × ${qty}</div>
+                    <div class="cart-item-split" style="font-size: 0.85em; margin-top: 4px; color: #666;">
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px;">
+                            <label style="display: flex; flex-direction: column; gap: 2px;">
+                                <input type="number" min="0" value="${qty}" disabled
+                                    style="width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 3px; background-color: #f5f5f4; text-align: center;">
+                            </label>
+                            <label style="display: flex; flex-direction: column; gap: 2px;">
+                                <input type="number" min="0" max="${qty}" value="${qtyPending}" 
+                                    onchange="updateItemPendingQty(${itemId}, ${qty}, this.value)" 
+                                    style="width: 100%; padding: 4px; border: 1px solid #ddd; border-radius: 3px; text-align: center;">
+                            </label>
+                        </div>
+                    </div>
                 </div>
-                <div class="flex-between" style="gap: 8px;">
+                <div class="flex-between" style="gap: 8px; margin-top: 8px;">
                     <div class="cart-item-price">₹${lineTotal.toFixed(2)}</div>
-                    <button type="button" class="btn btn-sm ${isPending ? 'btn-warning' : 'btn-outline'}" onclick="togglePendingItem(${itemId})" style="white-space: nowrap; font-size: 0.85em; padding: 4px 8px;">
-                        <i class="ph ${isPending ? 'ph-check-circle' : 'ph-clock'}"></i> ${isPending ? 'Mark Ready' : 'Pending'}
-                    </button>
                 </div>
             `;
             list.appendChild(div);
@@ -3070,6 +3468,14 @@ function persistInvoice(status, paymentMode, utrNo) {
         // Default to empty string '' to precisely match PostgreSQL trigger logic for unsized items like Pina
         const size = state.billingSizeByItemId[itemId] || '';
         const isPending = state.pendingItems.has(itemId);
+        
+        // Get shipped/pending quantities
+        let quantityShipped = state.billingShippedQtyByItemId[itemId];
+        let quantityPending = state.billingPendingQtyByItemId[itemId];
+        if (quantityShipped === undefined || quantityPending === undefined) {
+            quantityShipped = isPending ? 0 : quantity;
+            quantityPending = isPending ? quantity : 0;
+        }
 
         if (!item || quantity <= 0) return null;
         return {
@@ -3078,6 +3484,8 @@ function persistInvoice(status, paymentMode, utrNo) {
             size,
             unit_price: unitPrice,
             is_pending: isPending,
+            quantity_shipped: quantityShipped,
+            quantity_pending: quantityPending,
         };
     }).filter(Boolean);
 
@@ -3122,7 +3530,13 @@ function persistInvoice(status, paymentMode, utrNo) {
                 state.pendingItems.clear();
                 state.cart = {};
 
-                return { ok: true, invoiceId: inserted?.id || genId(), invoiceNumber: inserted?.invoice_number, hasPendingItems };
+                return {
+                    ok: true,
+                    invoiceId: inserted?.id || genId(),
+                    invoiceNumber: inserted?.invoice_number,
+                    hasPendingItems,
+                    items: Array.isArray(data?.invoice?.items) ? data.invoice.items : [],
+                };
             }
 
             return { ok: false, message: data?.message || 'Failed to store invoice.' };
@@ -3162,7 +3576,7 @@ function saveAsDraft() {
             showToast('Invoice saved as draft.');
         }
         updateCartUI();
-        showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber);
+        showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber, result.items || []);
     });
 }
 
@@ -3205,7 +3619,7 @@ function generateInvoice() {
         }
         
         updateCartUI();
-        showPaperBill(String(result.invoiceId), result.hasPendingItems ? 'Draft' : 'Paid', paymentMode, utrNo, result.invoiceNumber);
+        showPaperBill(String(result.invoiceId), result.hasPendingItems ? 'Draft' : 'Paid', paymentMode, utrNo, result.invoiceNumber, result.items || []);
         fetchInvoices({ force: true });
         loadStocks();
         isInvoiceSubmitting = false;
@@ -3216,7 +3630,7 @@ function generateInvoice() {
     });
 }
 
-function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber) {
+function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber, items = []) {
     const s = state.activeBillingStudent;
     if (!s) return;
 
@@ -3242,21 +3656,34 @@ function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber) {
     let subtotal = 0;
     let idx = 1;
     const rowsHtml = [];
-    Object.keys(state.cart).forEach(k => {
-        const itemId = Number(k);
-        const item = state.posItems.find(i => i.id === itemId);
-        if (!item) return;
+    const billItems = Array.isArray(items) && items.length
+        ? items
+        : Object.keys(state.cart).map(k => {
+            const itemId = Number(k);
+            const item = state.posItems.find(i => i.id === itemId);
+            if (!item) return null;
+            return {
+                item_name: item.name,
+                item_id: itemId,
+                quantity: Number(state.cart[itemId] || 0),
+                unit_price: getBillingUnitPrice(itemId),
+                is_pending: state.pendingItems.has(itemId),
+            };
+        }).filter(Boolean);
 
-        const qty = Number(state.cart[itemId] || 0);
-        const unitPrice = getBillingUnitPrice(itemId);
-        const lineTotal = unitPrice * qty;
+    billItems.forEach((line) => {
+        const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(line, Number(line?.quantity || 0));
+        const unitPrice = Number(line?.unit_price || 0);
+        const lineTotal = quantity * unitPrice;
         subtotal += lineTotal;
-
+        const pendingDisplay = `<span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span>`;
+        
         rowsHtml.push(`
             <tr>
             <td style="text-align:center">${idx}</td>
-            <td>${item.name}</td>
-            <td style="text-align:center">${qty}</td>
+            <td>${line?.item_name || line?.dress || '-'}</td>
+            <td style="text-align:center; font-weight: bold;">${pendingDisplay}</td>
+            <td style="text-align:center; font-weight: bold;">${quantity}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
             <td style="text-align:right">₹${lineTotal.toFixed(2)}</td>
             </tr>
@@ -3271,7 +3698,10 @@ function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber) {
     setPaperBillText('pb-total', `₹${grand.toFixed(2)}`);
     setPaperBillText('pb-amount-words', `Rupees ${Math.round(grand)} Only`);
 
-    setPaperBillStatusStamp(status.toUpperCase(), status === 'Paid');
+    // Prefer deriving display status from items: if any pending, show DRAFT
+    const anyPending = billItems.some(it => getPaperBillDisplayQuantities(it).qtyPending > 0);
+    const displayStatus = anyPending ? 'DRAFT' : String(status || 'PAID').toUpperCase();
+    setPaperBillStatusStamp(displayStatus, displayStatus === 'PAID');
 
     // Payment mode and UTR
     const resolvedMode = String(paymentMode || 'cash');
@@ -3337,12 +3767,34 @@ window.addEventListener('afterprint', () => {
 
 function handleLogin(e) {
     e.preventDefault();
+    // Read values and log for debugging
+    const emailEl = document.getElementById('login-email');
+    const pwdEl = document.getElementById('login-password');
+    const roleEl = document.getElementById('login-role');
+    const emailVal = emailEl ? String(emailEl.value || '').trim() : '';
+    const pwdVal = pwdEl ? String(pwdEl.value || '') : '';
+    const roleVal = roleEl ? String(roleEl.value || '').trim() : '';
 
-    const payload = {
-        email: document.getElementById('login-email').value,
-        password: document.getElementById('login-password').value,
-        role: document.getElementById('login-role').value,
-    };
+    console.log('[login] submit clicked', { email: emailVal ? '***REDACTED***' : '', role: roleVal });
+
+    // Basic client-side validation to avoid native form reset on some mobile browsers
+    if (!roleVal) {
+        showToast('Please select a role', 'error');
+        if (roleEl) roleEl.focus();
+        return;
+    }
+    if (!emailVal) {
+        showToast('Please enter an email', 'error');
+        if (emailEl) emailEl.focus();
+        return;
+    }
+    if (!pwdVal) {
+        showToast('Please enter a password', 'error');
+        if (pwdEl) pwdEl.focus();
+        return;
+    }
+
+    const payload = { email: emailVal, password: pwdVal, role: roleVal };
 
     fetch(`${API_BASE}/login`, {
         method: 'POST',
@@ -3355,10 +3807,12 @@ function handleLogin(e) {
             if (data.message === 'Login successful') {
                 state.user = {
                     id: data.user?.id,
-                    username: data.user?.name || data.user?.username || data.user?.email || 'User',
+                    displayName: data.user?.name || data.user?.username || data.user?.email || 'User',
+                    username: data.user?.username || data.user?.name || data.user?.email || 'User',
                     email: data.user?.email,
                     role: data.user?.role,
                 };
+                updateTopbarUserInfo();
                 persistUserSession();
                 showToast('Logged in successfully');
 
@@ -3660,6 +4114,11 @@ function initApp() {
     document.getElementById('search-items')?.addEventListener('input', debounce((e) => renderPOSItems(e.target.value || '')));
     document.getElementById('search-items-student')?.addEventListener('input', debounce((e) => renderStudentPOSItems(e.target.value || '')));
 
+    const invoiceFilter = document.getElementById('invoice-status-filter');
+    const billingInvoiceFilter = document.getElementById('billing-invoice-status-filter');
+    if (invoiceFilter) invoiceFilter.value = state.invoiceStatusFilter;
+    if (billingInvoiceFilter) billingInvoiceFilter.value = state.invoiceStatusFilter;
+
     const loginPasswordToggle = document.getElementById('login-password-toggle');
     loginPasswordToggle?.addEventListener('click', () => {
         const inputId = loginPasswordToggle.getAttribute('data-target-input') || 'login-password';
@@ -3700,6 +4159,12 @@ function uploadStocks() {
     const file = document.getElementById('stock-file-input')?.files?.[0];
     if (!file || !state.activeSchool?.id) {
         showToast('Select a file and ensure school is selected first.', 'error');
+        return;
+    }
+
+    const lowerName = String(file.name || '').toLowerCase();
+    if (!lowerName.endsWith('.csv')) {
+        showToast('Stock upload supports CSV only. Please save your XLS/XLSX file as .csv first.', 'error');
         return;
     }
 

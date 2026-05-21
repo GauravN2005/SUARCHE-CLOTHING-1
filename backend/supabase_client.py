@@ -1,6 +1,7 @@
 # Supabase Client Utility
 from supabase import create_client
-from config import SUPABASE_URL, SUPABASE_ANON_KEY
+# Use package-relative import so this module works when imported as backend.supabase_client
+from .config import SUPABASE_URL, SUPABASE_ANON_KEY
 
 # Initialize Supabase client
 supabase = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)

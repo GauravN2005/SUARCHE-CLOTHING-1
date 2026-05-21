@@ -1,11 +1,12 @@
 # School Routes
 import csv
 import io
+from io import BytesIO
 import re
 from collections import defaultdict
 import os
 from flask import Blueprint, request, jsonify
-from supabase_client import get_supabase
+from ..supabase_client import get_supabase
 
 schools_bp = Blueprint("schools", __name__)
 supabase = get_supabase()
@@ -34,11 +35,37 @@ def _to_int(value, default=0):
         return int(default)
 
 
+def _normalize_header_token(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _get_row_value(row, aliases):
+    if not isinstance(row, dict):
+        return None
+
+    for alias in aliases:
+        if alias in row and row.get(alias) not in [None, ""]:
+            return row.get(alias)
+
+    normalized_row = {
+        _normalize_header_token(key): val
+        for key, val in row.items()
+    }
+
+    for alias in aliases:
+        token = _normalize_header_token(alias)
+        if token in normalized_row and normalized_row.get(token) not in [None, ""]:
+            return normalized_row.get(token)
+
+    return None
+
+
 def _clean_item_name(value):
     raw = str(value or "").strip()
     cleaned = re.sub(r"\s+", " ", raw)
-    cleaned = re.sub(r"^(boy|boys|girl|girls|male|female)\s+", "", cleaned, flags=re.IGNORECASE)
     cleaned = cleaned.strip() or raw
+    if re.match(r"^(boy|boys|girl|girls|male|female)\s+shirt$", cleaned, flags=re.IGNORECASE):
+        return re.sub(r"\s+", " ", cleaned).title()
     if cleaned.lower() == "rubber band":
         return "Hair Band"
     if cleaned.lower() == "pinafore":
@@ -87,6 +114,51 @@ def _read_csv_file(file_obj):
     return rows
 
 
+def _read_excel_file(file_obj):
+    """Read an .xlsx file and return list of dict rows keyed by header"""
+    raw = file_obj.read()
+    if not raw:
+        return []
+    try:
+        from openpyxl import load_workbook
+    except Exception:
+        # openpyxl not installed
+        return []
+
+    try:
+        bio = BytesIO(raw)
+        wb = load_workbook(filename=bio, data_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            return []
+
+        # find header row (first non-empty)
+        header = None
+        start_idx = 0
+        for i, r in enumerate(rows):
+            if any([c is not None and str(c).strip() != "" for c in r]):
+                header = [str(c).strip() if c is not None else "" for c in r]
+                start_idx = i + 1
+                break
+        if not header:
+            return []
+
+        out = []
+        for r in rows[start_idx:]:
+            if not any([c is not None and str(c).strip() != "" for c in r]):
+                continue
+            row = {}
+            for col_idx, col_name in enumerate(header):
+                key = col_name or f"col_{col_idx}"
+                val = r[col_idx] if col_idx < len(r) else None
+                row[str(key).strip()] = val
+            out.append(row)
+        return out
+    except Exception:
+        return []
+
+
 def _build_catalog_rows(price_rows, school_id):
     grouped = {}
 
@@ -102,15 +174,8 @@ def _build_catalog_rows(price_rows, school_id):
 
         item_name = _clean_item_name(item_raw)
         item_token = item_name.lower()
-        
         display_name = item_name.title()
-
-        # Keep shirt split by gender so UI can show gender-correct pricing for shirt.
-        if item_token == "shirt" and gender in ["boys", "girls"]:
-            display_name = "Boy Shirt" if gender == "boys" else "Girl Shirt"
-            group_key = f"{gender}_shirt"
-        else:
-            group_key = item_token
+        group_key = item_token
 
         if group_key not in grouped:
             grouped[group_key] = {
@@ -157,12 +222,15 @@ def _build_catalog_rows(price_rows, school_id):
 def _build_stock_rows(price_rows, school_id):
     stock_rows = []
     for row in price_rows:
-        standard = str(row.get("Standard") or row.get("standard") or "").strip()
-        item = str(row.get("Item") or row.get("item") or "").strip()
-        gender = str(row.get("Gender") or row.get("gender") or "").strip()
-        size = str(row.get("size") or row.get("Size") or "").strip()
-        price = _to_float(row.get("Price") or row.get("price"), 0.0)
-        stock = _to_int(row.get("Stock") or row.get("stock"), 0)
+        standard = str(_get_row_value(row, ["Standard", "standard", "Std", "Class", "Grade"]) or "").strip()
+        item = str(_get_row_value(row, ["Item", "item", "Article", "Articles", "Product"]) or "").strip()
+        gender = str(_get_row_value(row, ["Gender", "gender", "Sex"]) or "").strip()
+        size = str(_get_row_value(row, ["size", "Size", "SIZE"]) or "").strip()
+        price = _to_float(_get_row_value(row, ["Price", "price", "Rate", "Amount"]), 0.0)
+        stock = _to_int(
+            _get_row_value(row, ["Stock", "stock", "Stocks", "stocks", "Qty", "qty", "Quantity", "quantity", "Opening Stock", "Opening_Stock"]),
+            0,
+        )
 
         if not item:
             continue
@@ -301,22 +369,50 @@ def create_school():
 
         if file_obj:
             filename = str(file_obj.filename or "").lower()
-            if not filename.endswith(".csv"):
+            rows = []
+            if filename.endswith(".csv"):
+                rows = _read_csv_file(file_obj)
+            elif filename.endswith(".xlsx") or filename.endswith(".xls"):
+                rows = _read_excel_file(file_obj)
+                if not rows:
+                    # Try CSV fallback for weird xls content
+                    try:
+                        file_obj.stream.seek(0)
+                        rows = _read_csv_file(file_obj)
+                    except Exception:
+                        rows = []
+            else:
                 return jsonify({
-                    "message": "School created, but pricing import supports CSV only. Please upload a .csv file."
+                    "message": "School created, but pricing import supports CSV or XLSX only. Please upload a .csv or .xlsx file."
                 }), 201
-
-            rows = _read_csv_file(file_obj)
             stock_rows = _build_stock_rows(rows, school.get("id"))
             stock_table = _resolve_stock_table()
             if stock_rows and stock_table:
+                print(f"[SCHOOLS] Parsed {len(stock_rows)} stock rows for school {school.get('id')}")
                 try:
-                    supabase.table(stock_table).delete().eq("school_id", school.get("id")).execute()
+                    # Attempt to delete existing rows for this school
+                    del_resp = supabase.table(stock_table).delete().eq("school_id", school.get("id")).execute()
+                    print(f"[SCHOOLS] Delete response: {getattr(del_resp, 'status_code', '')} {getattr(del_resp, 'data', '')}")
                     _insert_rows_in_chunks(stock_table, stock_rows)
-                except Exception:
+                    # Verify insert by counting rows for this school
+                    try:
+                        verify = supabase.table(stock_table).select("*").eq("school_id", school.get("id")).execute()
+                        count = len(verify.data) if verify.data else 0
+                        print(f"[SCHOOLS] Rows for school {school.get('id')} after insert: {count}")
+                    except Exception as e:
+                        print(f"[SCHOOLS] Verification query failed: {e}")
+                except Exception as e:
+                    print(f"[SCHOOLS] Insert with school_id failed: {e}")
                     # Fallback for legacy tables that do not include school_id.
                     bare_rows = [{k: v for k, v in row.items() if k != "school_id"} for row in stock_rows]
                     _insert_rows_in_chunks(stock_table, bare_rows)
+                    # Verify bare insert count (no school_id)
+                    try:
+                        verify_all = supabase.table(stock_table).select("*").execute()
+                        total = len(verify_all.data) if verify_all.data else 0
+                        print(f"[SCHOOLS] Total rows in {stock_table} after bare insert: {total}")
+                    except Exception as e2:
+                        print(f"[SCHOOLS] Verification after bare insert failed: {e2}")
         
         return jsonify({
             "message": "School added successfully",
@@ -354,8 +450,9 @@ def get_uniform_catalog(school_id):
         if stock_table:
             try:
                 stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-            except Exception:
-                stock_rows = supabase.table(stock_table).select("*").execute().data or []
+            except Exception as e:
+                print(f"Get uniform catalog error for school {school_id}: {e}")
+                stock_rows = []
             items = _build_catalog_rows(stock_rows, school_id)
 
         return jsonify({"items": items}), 200
@@ -377,10 +474,19 @@ def upload_stocks():
             return jsonify({"success": False, "message": "Stock file is required"}), 400
 
         filename = str(file_obj.filename or "").lower()
-        if not filename.endswith(".csv"):
-            return jsonify({"success": False, "message": "Stock upload supports CSV only"}), 400
-
-        rows = _read_csv_file(file_obj)
+        rows = []
+        if filename.endswith(".csv"):
+            rows = _read_csv_file(file_obj)
+        elif filename.endswith(".xlsx") or filename.endswith(".xls"):
+            rows = _read_excel_file(file_obj)
+            if not rows:
+                try:
+                    file_obj.stream.seek(0)
+                    rows = _read_csv_file(file_obj)
+                except Exception:
+                    rows = []
+        else:
+            return jsonify({"success": False, "message": "Stock upload supports CSV or XLSX only"}), 400
         stock_rows = _build_stock_rows(rows, school_id)
         stock_table = _resolve_stock_table()
 

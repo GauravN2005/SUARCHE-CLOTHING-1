@@ -23,7 +23,7 @@
         // API Base URL: https://shree-tshirt-7.onrender.com
         // Frontend will automatically use this for production
     </script>
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
     <style>
         /* Hard override to ensure updated invoice styling even if old CSS is cached */
         #bill-draft-modal .modal-content {
@@ -34,47 +34,35 @@
         .paper-bill-sheet {
             background: #ffffff !important;
             background-image: none !important;
-            width: min(297mm, 100%) !important;
-            max-width: 1123px !important;
+            width: min(210mm, 100%) !important; /* portrait A4 width */
+            max-width: 794px !important;
             border: 1px solid #d8d8d8 !important;
             display: grid !important;
-            grid-template-columns: 1fr 1fr !important;
+            grid-template-columns: 1fr !important; /* single column */
             gap: 0 !important;
         }
 
-        #paper-bill-content,
-        #paper-bill-content-copy2 {
+        #paper-bill-content {
             border-right: 1px solid #d8d8d8 !important;
         }
 
-        #paper-bill-content-copy2 {
-            border-right: 0 !important;
-        }
-
         #paper-bill-content::before,
-        #paper-bill-content::after,
-        #paper-bill-content-copy2::before,
-        #paper-bill-content-copy2::after {
+        #paper-bill-content::after {
             display: none !important;
             content: none !important;
         }
 
-        #paper-bill-content .paper-bill-inner,
-        #paper-bill-content-copy2 .paper-bill-inner {
+        #paper-bill-content .paper-bill-inner {
             padding: 8mm !important;
         }
 
-        #paper-bill-content .paper-bill-items,
-        #paper-bill-content-copy2 .paper-bill-items {
+        #paper-bill-content .paper-bill-items {
             font-size: 12px !important;
         }
 
         #paper-bill-content .paper-bill-info,
         #paper-bill-content .paper-bill-terms,
-        #paper-bill-content .paper-bill-amount-words,
-        #paper-bill-content-copy2 .paper-bill-info,
-        #paper-bill-content-copy2 .paper-bill-terms,
-        #paper-bill-content-copy2 .paper-bill-amount-words {
+        #paper-bill-content .paper-bill-amount-words {
             font-size: 12px !important;
             line-height: 1.35 !important;
         }
@@ -126,7 +114,7 @@
                 <h2>School Uniform & Stationery Billing System</h2>
                 <p>Welcome back! Please login to continue.</p>
             </div>
-            <form id="login-form">
+            <form id="login-form" onsubmit="return false;">
                 <div class="form-group">
                     <label>Role</label>
                     <select id="login-role" required>
@@ -388,7 +376,7 @@
                     <div class="user-badge">
                         <div class="avatar"><i class="ph-fill ph-user"></i></div>
                         <div class="user-info">
-                            <span class="user-name">Shop Worker</span>
+                            <span class="user-name">User</span>
                             <span class="user-role badge badge-primary" id="active-user-role">Worker</span>
                         </div>
                     </div>
@@ -601,9 +589,20 @@
                                 <i class="ph ph-arrow-left"></i> Back to Students
                             </button>
                         </div>
-                        <div class="search-box">
-                            <i class="ph ph-magnifying-glass"></i>
-                            <input type="text" placeholder="Search invoices...">
+                        <div class="invoice-toolbar">
+                            <div class="search-box">
+                                <i class="ph ph-magnifying-glass"></i>
+                                <input type="text" placeholder="Search invoices...">
+                            </div>
+                            <div class="invoice-filter-chip">
+                                <i class="ph ph-funnel"></i>
+                                <label for="invoice-status-filter">Status</label>
+                                <select id="invoice-status-filter" class="invoice-filter-select" onchange="setInvoiceStatusFilter(this.value)">
+                                    <option value="all">All</option>
+                                    <option value="paid">Paid</option>
+                                    <option value="draft">Draft</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
 
@@ -639,13 +638,22 @@
                                 <i class="ph ph-arrow-left"></i> Back to Dashboard
                             </button>
                         </div>
-                        <div style="display: flex; align-items: center; gap: 0.75rem;">
+                        <div class="invoice-toolbar">
                             <button class="btn btn-primary" onclick="exportTotalSaleXls()">
                                 <i class="ph ph-file-xls"></i> Export Total Sale
                             </button>
                             <div class="search-box">
                                 <i class="ph ph-magnifying-glass"></i>
                                 <input type="text" id="search-billing-student" placeholder="Search invoices...">
+                            </div>
+                            <div class="invoice-filter-chip">
+                                <i class="ph ph-funnel"></i>
+                                <label for="billing-invoice-status-filter">Status</label>
+                                <select id="billing-invoice-status-filter" class="invoice-filter-select" onchange="setInvoiceStatusFilter(this.value)">
+                                    <option value="all">All</option>
+                                    <option value="paid">Paid</option>
+                                    <option value="draft">Draft</option>
+                                </select>
                             </div>
                         </div>
                     </div>
@@ -843,7 +851,7 @@
                             <i class="ph ph-upload-simple"></i>
                             <span>Upload Stock Excel</span>
                         </div>
-                        <input type="file" id="stock-file-input" accept=".xls,.xlsx,.csv" class="hidden">
+                        <input type="file" id="stock-file-input" accept=".csv" class="hidden">
                         <div class="stocks-upload-actions">
                             <button class="btn btn-outline"
                                 onclick="document.getElementById('stock-file-input').click()">
@@ -1213,11 +1221,12 @@
                     <table class="paper-bill-items">
                         <thead>
                             <tr>
-                                <th style="width:8%">S.No</th>
-                                <th style="width:42%">Description</th>
+                                <th style="width:6%">S.No</th>
+                                <th style="width:40%">Description</th>
+                                <th style="width:8%">Pending</th>
                                 <th style="width:12%">Qty</th>
-                                <th style="width:15%">Rate</th>
-                                <th style="width:15%">Amount</th>
+                                <th style="width:17%">Rate</th>
+                                <th style="width:17%">Amount</th>
                             </tr>
                         </thead>
                         <tbody id="pb-items-body">
@@ -1294,163 +1303,6 @@
                 </div>
             </div>
 
-            <div class="paper-bill" id="paper-bill-content-copy2">
-                <div class="paper-bill-inner">
-                    <!-- Header -->
-                    <div class="paper-bill-header">
-                        <div class="paper-bill-gst">GSTIN: 27BZSPN1448R1ZB</div>
-                        <div class="paper-bill-shop-name">Suarche Clothing</div>
-                        <div class="paper-bill-tagline">T-Shirt for Corporate, Industry and Casual</div>
-                        <div class="paper-bill-address">
-                            Proprietor: Shivraj Nilkanth<br>
-                            3B, Pragat Complex, Near Mahesh Gas Welding<br>
-                            Main Road, Kopargaon, (MH) 423601<br>
-                            Phone: 8600369655 | Email: suarcheent@gmail.com | www.suarche.com
-                        </div>
-                    </div>
-
-                    <hr class="paper-bill-divider-solid">
-
-                    <!-- Bill meta info -->
-                    <div class="paper-bill-info-section">
-                        <div class="paper-bill-info-row">
-                            <div class="paper-bill-info-col">
-                                <div class="paper-bill-info">
-                                    <span>Invoice #</span>
-                                    <span id="pb-invoice-id-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Date</span>
-                                    <span id="pb-date-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Time</span>
-                                    <span id="pb-time-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Payment Mode</span>
-                                    <span id="pb-payment-mode-copy2">—</span>
-                                </div>
-                                <div id="pb-utr-row-copy2" class="paper-bill-info" style="display: none;">
-                                    <span>UTR No.</span>
-                                    <span id="pb-utr-copy2">—</span>
-                                </div>
-                            </div>
-                            <div class="paper-bill-info-col">
-                                <div class="paper-bill-info">
-                                    <span>Student Name</span>
-                                    <span id="pb-student-name-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Class & Section</span>
-                                    <span id="pb-student-std-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Roll No.</span>
-                                    <span id="pb-student-roll-copy2">—</span>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="paper-bill-info-row">
-                            <div class="paper-bill-info-col">
-                                <div class="paper-bill-info">
-                                    <span>School</span>
-                                    <span id="pb-school-name-copy2">—</span>
-                                </div>
-                                <div class="paper-bill-info">
-                                    <span>Parent Phone</span>
-                                    <span id="pb-phone-copy2">—</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <hr class="paper-bill-divider">
-
-                    <!-- Items Table -->
-                    <table class="paper-bill-items">
-                        <thead>
-                            <tr>
-                                <th style="width:8%">S.No</th>
-                                <th style="width:42%">Description</th>
-                                <th style="width:12%">Qty</th>
-                                <th style="width:15%">Rate</th>
-                                <th style="width:15%">Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody id="pb-items-body-copy2">
-                            <!-- Items will be populated here -->
-                        </tbody>
-                    </table>
-
-                    <hr class="paper-bill-divider">
-
-                    <!-- Totals -->
-                    <div class="paper-bill-totals-section">
-                        <div class="paper-bill-totals">
-                            <div class="paper-bill-total-row">
-                                <span>Subtotal (₹)</span>
-                                <span id="pb-subtotal-copy2">₹0.00</span>
-                            </div>
-                        </div>
-
-                        <hr class="paper-bill-divider-solid">
-
-                        <div class="paper-bill-totals">
-                            <div class="paper-bill-total-row grand">
-                                <span>GRAND TOTAL</span>
-                                <span id="pb-total-copy2">₹0.00</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <hr class="paper-bill-divider">
-
-                    <!-- Amount in Words -->
-                    <div class="paper-bill-amount-words">
-                        <strong>Amount in Words:</strong> <span id="pb-amount-words-copy2">Rupees Zero Only</span>
-                    </div>
-
-                    <hr class="paper-bill-divider">
-
-                    <!-- Notes for pending items -->
-                    <div id="pb-notes-copy2" class="paper-bill-notes" style="display: none; background-color: #ffebee; padding: 0.5rem; border-left: 3px solid #d32f2f; margin-bottom: 0.5rem;">
-                    </div>
-
-                    <!-- Payment Terms -->
-                    <div class="paper-bill-terms">
-                        <div class="paper-bill-terms-title">Payment Terms & Conditions:</div>
-                        <div class="paper-bill-terms-text">
-                            1. Goods once sold will not be taken back.<br>
-                            2. Subject to Kopargaon jurisdiction.<br>
-                            3. This is a computer generated invoice.
-                        </div>
-                    </div>
-
-                    <!-- Status Stamp -->
-                    <div style="text-align:center; margin: 1rem 0;">
-                        <div class="paper-bill-status-stamp" id="pb-status-stamp-copy2">DRAFT</div>
-                    </div>
-
-                    <!-- Signature Area -->
-                    <div class="paper-bill-signature">
-                        <div class="signature-line">
-                            <div class="signature-label">Customer Signature</div>
-                            <div class="signature-dash">_________________________</div>
-                        </div>
-                        <div class="signature-line">
-                            <div class="signature-label">Authorized Signatory</div>
-                            <div class="signature-dash">_________________________</div>
-                        </div>
-                    </div>
-
-                    <!-- Footer -->
-                    <div class="paper-bill-footer">
-                        <div class="paper-bill-thank">Thank you for your business!</div>
-                        <div class="paper-bill-website">www.suarche.com</div>
-                    </div>
-                </div>
-            </div>
             </div>
 
             <!-- Action buttons below the paper -->
@@ -1467,7 +1319,7 @@
 
     <!-- Script Injection -->
         <script src="supabase-config.js"></script>
-    <script src="app.js?v=19"></script>
+    <script src="app.js?v=20"></script>
 
     <!-- Return Items Modal -->
     <div id="return-items-modal" class="modal hidden">

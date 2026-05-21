@@ -2,7 +2,7 @@
 import csv
 import io
 from flask import Blueprint, request, jsonify
-from supabase_client import get_supabase
+from ..supabase_client import get_supabase
 
 students_bp = Blueprint("students", __name__)
 supabase = get_supabase()

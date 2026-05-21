@@ -1,37 +1,39 @@
 # Main Flask Application
 from flask import Flask, jsonify, request
-from flask_cors import CORS
-from config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
-from routes.auth import auth_bp
-from routes.schools import schools_bp
-from routes.students import students_bp
-from routes.invoices import invoices_bp
+# Use package-relative imports so `FLASK_APP=backend.app` works reliably
+from .config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
+from .routes.auth import auth_bp
+from .routes.schools import schools_bp
+from .routes.students import students_bp
+from .routes.invoices import invoices_bp
 
 # Create Flask app instance
 app = Flask(__name__)
 
 # Load configuration
-app.config.from_object("config")
+app.config.from_object("backend.config")
 app.config["PERMANENT_SESSION_LIFETIME"] = PERMANENT_SESSION_LIFETIME
 
-# Enable CORS
-CORS(app, resources={r"/*": {"origins": CORS_ORIGINS}})
+# CORS is handled in before_request and after_request handlers below
+
+
+@app.before_request
+def handle_preflight():
+    """Handle CORS preflight requests"""
+    if request.method == "OPTIONS":
+        response = jsonify({"status": "ok"})
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
+        response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+        return response, 200
 
 
 @app.after_request
 def apply_cors_headers(response):
-    """Fallback CORS headers for deployments where middleware headers are dropped."""
-    origin = request.headers.get("Origin", "")
-    allowed_origins = set(CORS_ORIGINS or [])
-
-    if "*" in allowed_origins:
-        response.headers["Access-Control-Allow-Origin"] = "*"
-    elif origin and origin in allowed_origins:
-        response.headers["Access-Control-Allow-Origin"] = origin
-
-    response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+    """Apply CORS headers to all responses"""
+    response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
-    response.headers["Vary"] = "Origin"
+    response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
     return response
 
 # Register blueprints (route modules)

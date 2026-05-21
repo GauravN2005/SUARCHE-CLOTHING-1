@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     created_by TEXT,
     status TEXT DEFAULT 'Draft' CHECK (status IN ('Draft', 'Paid')),
     total NUMERIC DEFAULT 0,
+    has_pending_items BOOLEAN DEFAULT false,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -103,6 +104,7 @@ CREATE TABLE IF NOT EXISTS invoice_items (
     quantity INTEGER DEFAULT 1,
     size TEXT,
     unit_price NUMERIC DEFAULT 0,
+    is_pending BOOLEAN DEFAULT false,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
