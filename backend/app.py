@@ -22,18 +22,31 @@ def handle_preflight():
     """Handle CORS preflight requests"""
     if request.method == "OPTIONS":
         response = jsonify({"status": "ok"})
-        response.headers["Access-Control-Allow-Origin"] = "*"
+        origin = request.headers.get("Origin")
+        # If origin is in allowed list, echo it; otherwise fall back to wildcard
+        if origin and ("*" in CORS_ORIGINS or origin in CORS_ORIGINS):
+            response.headers["Access-Control-Allow-Origin"] = origin
+        else:
+            response.headers["Access-Control-Allow-Origin"] = "*"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
         response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
         return response, 200
 
 
 @app.after_request
 def apply_cors_headers(response):
     """Apply CORS headers to all responses"""
-    response.headers["Access-Control-Allow-Origin"] = "*"
+    origin = request.headers.get("Origin")
+    if origin and ("*" in CORS_ORIGINS or origin in CORS_ORIGINS):
+        response.headers["Access-Control-Allow-Origin"] = origin
+    else:
+        response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
     response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+    response.headers["Access-Control-Allow-Credentials"] = "true"
+    response.headers["Vary"] = "Origin"
     return response
 
 # Register blueprints (route modules)
