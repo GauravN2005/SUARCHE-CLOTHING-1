@@ -56,7 +56,7 @@ def login():
     Expected payload: { email, password, role }
     """
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         print(f"[DEBUG] /login payload: {data}")
         email = str(data.get("email") or "").strip()
         password = str(data.get("password") or "").strip()
@@ -133,7 +133,7 @@ def register():
     Expected payload: { name, email, password, role }
     """
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         name = str(data.get("name") or "").strip()
         email = str(data.get("email") or "").strip()
         password = str(data.get("password") or "").strip()
