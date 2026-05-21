@@ -12,8 +12,8 @@ const getAPIBase = () => {
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
         return `${window.location.protocol}//${window.location.hostname}:5000`;
     }
-    // In production, fall back to the active backend alias.
-    return 'https://shree-tshirt-bay.vercel.app';
+    // In production, fall back to the backend placeholder from deploy-config.js.
+    return 'https://YOUR-BACKEND-DOMAIN.vercel.app';
 };
 
 const API_BASE = getAPIBase();

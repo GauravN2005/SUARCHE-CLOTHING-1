@@ -1,5 +1,5 @@
 // Frontend runtime config for API endpoint.
-// Update API_BASE to your deployed backend URL before production deploy.
+// Set API_BASE to your deployed backend URL before production deploy.
 window.APP_CONFIG = {
-    API_BASE: "https://shree-tshirt-bay.vercel.app"
+    API_BASE: "https://YOUR-BACKEND-DOMAIN.vercel.app"
 };
