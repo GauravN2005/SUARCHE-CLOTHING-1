@@ -15,8 +15,17 @@ if REPO_ROOT not in sys.path:
 try:
     backend_app_mod = importlib.import_module("backend.app")
     app = getattr(backend_app_mod, "app")
+    # Provide common WSGI/ASGI callable names Vercel looks for
+    application = app
+    handler = app
 except Exception:
     # Last-resort fallback for older local setups that expose `app.py` at repo root
     if os.path.abspath(REPO_ROOT) not in sys.path:
         sys.path.insert(0, REPO_ROOT)
-    from app import app  # noqa: E402
+    try:
+        from app import app  # noqa: E402
+        application = app
+        handler = app
+    except Exception as e:
+        # Make failures explicit so build logs show the underlying exception
+        raise ImportError(f"Failed to import application from backend or top-level app.py: {e}")
