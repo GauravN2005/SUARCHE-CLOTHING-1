@@ -6,7 +6,11 @@ import re
 from collections import defaultdict
 import os
 from flask import Blueprint, request, jsonify
-from ..supabase_client import get_supabase
+
+try:
+    from ..supabase_client import get_supabase
+except ImportError:
+    from supabase_client import get_supabase
 
 schools_bp = Blueprint("schools", __name__)
 supabase = get_supabase()

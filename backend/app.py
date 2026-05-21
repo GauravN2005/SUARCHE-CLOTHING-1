@@ -1,11 +1,20 @@
 # Main Flask Application
 from flask import Flask, jsonify, request
-# Use package-relative imports so `FLASK_APP=backend.app` works reliably
-from .config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
-from .routes.auth import auth_bp
-from .routes.schools import schools_bp
-from .routes.students import students_bp
-from .routes.invoices import invoices_bp
+
+# Support both local package imports (`backend.app`) and Vercel's flattened
+# module layout where these files may be loaded as top-level modules.
+try:
+    from .config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
+    from .routes.auth import auth_bp
+    from .routes.schools import schools_bp
+    from .routes.students import students_bp
+    from .routes.invoices import invoices_bp
+except ImportError:
+    from config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
+    from routes.auth import auth_bp
+    from routes.schools import schools_bp
+    from routes.students import students_bp
+    from routes.invoices import invoices_bp
 
 # Create Flask app instance
 app = Flask(__name__)

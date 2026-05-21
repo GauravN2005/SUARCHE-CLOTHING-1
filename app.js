@@ -5,12 +5,15 @@
 
 // Dynamic API Base URL - supports both development and production
 const getAPIBase = () => {
+    if (window.APP_CONFIG && window.APP_CONFIG.API_BASE) {
+        return window.APP_CONFIG.API_BASE;
+    }
     // If we're in development (localhost), use localhost:5000
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
         return `${window.location.protocol}//${window.location.hostname}:5000`;
     }
-    // In production, use the Vercel backend
-    return 'https://suarche-backend.vercel.app';
+    // In production, fall back to the active backend alias.
+    return 'https://shree-tshirt-bay.vercel.app';
 };
 
 const API_BASE = getAPIBase();

@@ -1,11 +1,15 @@
 # Invoice Routes
 from flask import Blueprint, request, jsonify
-from ..supabase_client import get_supabase
 import uuid
 from datetime import datetime
 import traceback
 import os
 import re
+
+try:
+    from ..supabase_client import get_supabase
+except ImportError:
+    from supabase_client import get_supabase
 
 invoices_bp = Blueprint("invoices", __name__)
 supabase = get_supabase()

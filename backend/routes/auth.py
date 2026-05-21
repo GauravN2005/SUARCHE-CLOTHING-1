@@ -1,7 +1,11 @@
 # Authentication Routes
 from flask import Blueprint, request, jsonify
-from ..supabase_client import get_supabase
 import hashlib
+
+try:
+    from ..supabase_client import get_supabase
+except ImportError:
+    from supabase_client import get_supabase
 
 auth_bp = Blueprint("auth", __name__)
 supabase = get_supabase()
