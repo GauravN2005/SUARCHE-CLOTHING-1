@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://suarche-backend.vercel.app/$1"
+    }
+  ]
+}
