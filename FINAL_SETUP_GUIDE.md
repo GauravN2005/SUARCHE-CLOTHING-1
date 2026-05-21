@@ -139,10 +139,10 @@ Data Tables (users, schools, students, invoices)
 ## 📝 Credentials Summary
 
 **Frontend & Backend Both Have:**
-- Supabase URL: `https://hsnlgbtiakdcjydvgkzj.supabase.co/`
-- Anon Key: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzbmxnYnRpYWtkY2p5ZHZna3pqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQyNzA5ODUsImV4cCI6MjA4OTg0Njk4NX0.AE2svfQHqKtvhiVVk2sX1nDvMGAd8xJmCqJa4QPDkgo`
+- Supabase URL: `https://your-project-ref.supabase.co/`
+- Anon Key: `your-supabase-anon-key`
 
-No manual configuration needed!
+Manual configuration is required for real deployments.
 
 ---
 

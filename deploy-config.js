@@ -1,5 +1,17 @@
 // Frontend runtime config for API endpoint.
 // Set API_BASE to your deployed backend URL before production deploy.
 window.APP_CONFIG = {
-    API_BASE: "/api"
+    // Use local backend during development (localhost/127.0.0.1),
+    // otherwise use the production proxy path.
+    API_BASE: (function() {
+        try {
+            const host = window.location.hostname;
+            if (host === 'localhost' || host === '127.0.0.1') {
+                return `${window.location.protocol}//${host}:5000`;
+            }
+        } catch (e) {
+            // ignore and fall back to proxy
+        }
+        return '/api/proxy';
+    })()
 };

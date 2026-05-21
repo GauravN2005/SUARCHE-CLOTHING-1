@@ -136,12 +136,12 @@ Shree-T-Shirt-main/
 
 **✅ Supabase URL:**
 ```
-https://hsnlgbtiakdcjydvgkzj.supabase.co/
+https://your-project-ref.supabase.co/
 ```
 
 **✅ Anon Key:**
 ```
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzbmxnYnRpYWtkY2p5ZHZna3pqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQyNzA5ODUsImV4cCI6MjA4OTg0Njk4NX0.AE2svfQHqKtvhiVVk2sX1nDvMGAd8xJmCqJa4QPDkgo
+your-supabase-anon-key
 ```
 
 Located in:

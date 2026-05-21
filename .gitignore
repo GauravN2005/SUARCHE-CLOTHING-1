@@ -26,3 +26,5 @@ build/
 *.egg-info/
 .vercel/
 backend/.vercel/
+.vercel
+.env*

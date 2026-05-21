@@ -9,11 +9,11 @@ load_dotenv()
 # Supabase Configuration
 SUPABASE_URL = os.getenv(
     "SUPABASE_URL",
-    "https://hsnlgbtiakdcjydvgkzj.supabase.co/"
+    "https://your-project-ref.supabase.co/"
 )
 SUPABASE_ANON_KEY = os.getenv(
     "SUPABASE_ANON_KEY",
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzbmxnYnRpYWtkY2p5ZHZna3pqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQyNzA5ODUsImV4cCI6MjA4OTg0Njk4NX0.AE2svfQHqKtvhiVVk2sX1nDvMGAd8xJmCqJa4QPDkgo"
+    "your-supabase-anon-key"
 )
 
 # Flask Configuration

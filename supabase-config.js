@@ -1,8 +1,8 @@
 // Supabase Configuration
 // This file contains the Supabase credentials and client initialization
 
-const SUPABASE_URL = 'https://hsnlgbtiakdcjydvgkzj.supabase.co/';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzbmxnYnRpYWtkY2p5ZHZna3pqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQyNzA5ODUsImV4cCI6MjA4OTg0Njk4NX0.AE2svfQHqKtvhiVVk2sX1nDvMGAd8xJmCqJa4QPDkgo';
+const SUPABASE_URL = window.APP_CONFIG?.SUPABASE_URL || 'https://your-project-ref.supabase.co/';
+const SUPABASE_ANON_KEY = window.APP_CONFIG?.SUPABASE_ANON_KEY || 'your-supabase-anon-key';
 
 // Initialize Supabase client
 let supabaseClient;

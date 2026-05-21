@@ -13,7 +13,7 @@ const getAPIBase = () => {
         return `${window.location.protocol}//${window.location.hostname}:5000`;
     }
     // In production, fall back to the frontend's Vercel API proxy.
-    return '/api';
+    return '/api/proxy';
 };
 
 const API_BASE = getAPIBase();
