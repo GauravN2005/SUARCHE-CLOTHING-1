@@ -1,5 +1,6 @@
 # Main Flask Application
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify
+from flask_cors import CORS
 
 # Support both local package imports (`backend.app`) and Vercel's flattened
 # module layout where these files may be loaded as top-level modules.
@@ -25,40 +26,15 @@ app = Flask(__name__)
 app.config.from_object(config_module)
 app.config["PERMANENT_SESSION_LIFETIME"] = PERMANENT_SESSION_LIFETIME
 
-# CORS is handled in before_request and after_request handlers below
-
-
-@app.before_request
-def handle_preflight():
-    """Handle CORS preflight requests"""
-    if request.method == "OPTIONS":
-        response = jsonify({"status": "ok"})
-        origin = request.headers.get("Origin")
-        # If origin is in allowed list, echo it; otherwise fall back to wildcard
-        if origin and ("*" in CORS_ORIGINS or origin in CORS_ORIGINS):
-            response.headers["Access-Control-Allow-Origin"] = origin
-        else:
-            response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
-        response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
-        response.headers["Access-Control-Allow-Credentials"] = "true"
-        response.headers["Vary"] = "Origin"
-        return response, 200
-
-
-@app.after_request
-def apply_cors_headers(response):
-    """Apply CORS headers to all responses"""
-    origin = request.headers.get("Origin")
-    if origin and ("*" in CORS_ORIGINS or origin in CORS_ORIGINS):
-        response.headers["Access-Control-Allow-Origin"] = origin
-    else:
-        response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
-    response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
-    response.headers["Access-Control-Allow-Credentials"] = "true"
-    response.headers["Vary"] = "Origin"
-    return response
+# CORS is handled by Flask-CORS so preflight responses include the headers
+# expected by the browser and Vercel edge runtime.
+CORS(
+    app,
+    origins=CORS_ORIGINS,
+    supports_credentials=True,
+    methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 # Register blueprints (route modules)
 app.register_blueprint(auth_bp)
