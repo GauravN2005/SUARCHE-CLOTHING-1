@@ -1,16 +1,14 @@
 {
   "version": 2,
-  "routes": [
+  "functions": {
+    "api/index.py": {
+      "runtime": "python3.12"
+    }
+  },
+  "rewrites": [
     {
-      "src": "/(.*)",
-      "dest": "api/index.py"
+      "source": "/(.*)",
+      "destination": "/api/index.py"
     }
-  ],
-  "experimentalServices": {
-    "web": {
-      "type": "web",
-      "entrypoint": "app.py",
-      "routePrefix": "/"
-    }
-  }
+  ]
 }
