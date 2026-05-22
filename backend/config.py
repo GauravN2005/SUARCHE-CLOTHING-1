@@ -22,7 +22,7 @@ DEBUG = FLASK_ENV == "development"
 SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-change-in-production")
 
 # CORS Configuration - Support both localhost and production domains
-FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "https://suarche-clothing.vercel.app")
+FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "https://suarche-clothing-2-frontend.vercel.app")
 DEFAULT_CORS_ORIGINS = [
     "*",
     "http://localhost:8000",
@@ -32,6 +32,7 @@ DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:8080",
     "http://127.0.0.1:3000",
     FRONTEND_ORIGIN,
+    "https://suarche-clothing-2-frontend.vercel.app",
     "https://shree-tshirt-bay.vercel.app",
     "https://suarche-backend.vercel.app",
     "https://suarche-clothing.vercel.app",
