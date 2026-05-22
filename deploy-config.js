@@ -10,8 +10,9 @@ window.APP_CONFIG = {
                 return `${window.location.protocol}//${host}:5000`;
             }
         } catch (e) {
-            // ignore and fall back to proxy
+            // ignore and fall back to production URL
         }
-        return '/api/proxy';
+        // Production backend URL (deployed)
+        return 'https://suarche-clothing-2.vercel.app';
     })()
 };
