@@ -212,6 +212,24 @@ function isHairBeltItem(item) {
     return name.includes('hair') && name.includes('belt') || name.includes('hairbelt');
 }
 
+function formatUserLabel(userLabel) {
+    if (!userLabel || userLabel === '-' || String(userLabel).trim() === '') {
+        userLabel = state.user?.displayName || state.user?.name || state.user?.username || 'Staff';
+    }
+    
+    let label = String(userLabel).trim();
+    
+    // Replace underscores or hyphens with spaces
+    label = label.replace(/[_-]+/g, ' ');
+    
+    // Title case capitalize each word (e.g. "admin_user" -> "Admin User")
+    label = label.split(' ')
+                 .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                 .join(' ');
+                 
+    return label;
+}
+
 
 function isSkirtItem(item) {
     return normalizeItemKey(item?.name || '').includes('skirt');
@@ -1885,7 +1903,8 @@ async function exportTotalSaleXls() {
         }
 
         const getInvoiceUserLabel = (inv) => {
-            return String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim() || '-';
+            const rawUser = String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim();
+            return formatUserLabel(rawUser);
         };
 
         const getInvoiceSaleDateLabel = (inv) => {
@@ -2611,7 +2630,7 @@ function exportShoeSalesXls() {
                 month: 'short',
                 year: 'numeric'
             });
-            const user = inv.created_by || '-';
+            const user = formatUserLabel(inv.created_by);
 
             const items = Array.isArray(inv.items) ? inv.items : [];
             if (items.length === 0) {
