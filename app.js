@@ -214,7 +214,7 @@ function isHairBeltItem(item) {
 
 function formatUserLabel(userLabel) {
     if (!userLabel || userLabel === '-' || String(userLabel).trim() === '') {
-        userLabel = state.user?.displayName || state.user?.name || state.user?.username || 'Staff';
+        return 'Staff';
     }
     
     let label = String(userLabel).trim();
@@ -4052,6 +4052,7 @@ function persistInvoice(status, paymentMode, utrNo) {
                 const createdItems = Array.isArray(data?.invoice?.items) ? data.invoice.items : [];
                     console.log('[debug] persistInvoice: created invoice id=', inserted?.id, 'createdItemsLen=', createdItems.length);
                 if (inserted) {
+                    inserted.created_by_username = state.user?.displayName || state.user?.username || state.user?.name || 'Staff';
                     const exists = state.invoices.some(inv => String(inv.id || '') === String(inserted.id || ''));
                     if (!exists) state.invoices.unshift({ ...inserted, items: createdItems });
                     cacheInvoiceItems(inserted.id, createdItems);
