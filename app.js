@@ -5333,7 +5333,7 @@ function renderShoeInvoicesTable() {
             <td class="font-medium">${inv.student_name || '-'}</td>
             <td><span class="badge badge-outline">${inv.std || '-'}</span></td>
             <td class="font-bold">₹${Number(inv.total || 0).toFixed(2)}</td>
-            <td>${inv.created_by || 'Staff'}</td>
+            <td>${formatUserLabel(inv.created_by)}</td>
             <td>${formattedDate}</td>
             <td class="text-right">
                 <button class="btn btn-outline btn-sm" onclick="printShoeInvoice('${inv.id}')" title="Print/View Invoice">
