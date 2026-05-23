@@ -2761,12 +2761,14 @@ function exportShoeSalesBySizeXls() {
                 const itemName = String(it.item_name || 'Shoes').trim();
                 const size = String(it.size || '-').trim();
                 const qty = Number(it.quantity || 0);
+                const price = Number(it.unit_price || 0);
 
                 const key = `${itemName}_${size}`;
                 if (!salesMap[key]) {
                     salesMap[key] = {
                         itemName,
                         size,
+                        price,
                         totalQty: 0
                     };
                 }
@@ -2810,23 +2812,30 @@ function exportShoeSalesBySizeXls() {
         });
 
         // Build sheet rows
-        const rows = [['Item Name', 'Item Size', 'Total number of Sold Items']];
+        const rows = [['Item Name', 'Item Size', 'Price', 'Total number of Sold Items', 'Total Amount']];
         let totalSold = 0;
+        let grandTotalAmount = 0;
 
         salesList.forEach(sale => {
+            const itemTotal = Number(sale.totalQty) * Number(sale.price || 0);
             rows.push([
                 sale.itemName,
                 sale.size,
-                Number(sale.totalQty)
+                Number(sale.price || 0),
+                Number(sale.totalQty),
+                itemTotal
             ]);
             totalSold += Number(sale.totalQty);
+            grandTotalAmount += itemTotal;
         });
 
         // Add a bold TOTAL row at the bottom of the size ledger
         rows.push([
             'TOTAL',
             '',
-            totalSold
+            '',
+            totalSold,
+            Number(grandTotalAmount.toFixed(2))
         ]);
 
         const book = XLSX.utils.book_new();
@@ -2847,12 +2856,12 @@ function exportShoeSalesBySizeXls() {
 
         // Style the TOTAL row at the bottom
         const totalRowIdx = rows.length - 1;
-        for (let c = 0; c <= 2; c++) {
+        for (let c = 0; c <= 4; c++) {
             const cellRef = XLSX.utils.encode_cell({ r: totalRowIdx, c: c });
             sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
             sheet[cellRef].s = {
                 font: { bold: true },
-                alignment: { horizontal: c === 2 ? 'right' : 'left' },
+                alignment: { horizontal: c === 0 || c === 1 ? 'center' : (c === 3 || c === 4 || c === 2 ? 'right' : 'left') },
                 border: {
                     top: { style: 'thin', color: { rgb: 'FF000000' } },
                     bottom: { style: 'double', color: { rgb: 'FF000000' } }
@@ -2864,7 +2873,9 @@ function exportShoeSalesBySizeXls() {
         sheet['!cols'] = [
             { wch: 25 }, // Item Name
             { wch: 15 }, // Item Size
-            { wch: 25 }  // Total number of Sold Items
+            { wch: 12 }, // Price
+            { wch: 25 }, // Total number of Sold Items
+            { wch: 18 }  // Total Amount
         ];
 
         XLSX.utils.book_append_sheet(book, sheet, 'Shoe Stock Sold by Size');
