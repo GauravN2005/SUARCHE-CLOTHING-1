@@ -732,3 +732,248 @@ def get_total_remaining_report():
     except Exception as e:
         print(f"Get total remaining report error: {str(e)}")
         return jsonify({"success": False, "message": f"Server error: {str(e)}", "rows": []}), 500
+
+@schools_bp.route("/stocks/shoes", methods=["GET"])
+def get_shoe_stocks():
+    """Get all shoe stocks for a school"""
+    try:
+        school_id = request.args.get("school_id")
+        if not school_id:
+            return jsonify({"success": False, "message": "School ID is required"}), 400
+        
+        response = supabase.table("shoe_stocks").select("*").eq("school_id", school_id).execute()
+        return jsonify({
+            "success": True,
+            "stocks": response.data if response.data else []
+        }), 200
+    except Exception as e:
+        print(f"Get shoe stocks error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}", "stocks": []}), 500
+
+@schools_bp.route("/stocks/shoes/upload", methods=["POST"])
+def upload_shoe_stocks():
+    """Upload shoe stock spreadsheet (CSV format) for a school"""
+    try:
+        school_id = request.form.get("school_id")
+        if not school_id:
+            return jsonify({"success": False, "message": "School ID is required"}), 400
+
+        file_obj = request.files.get("file")
+        if not file_obj:
+            return jsonify({"success": False, "message": "No file uploaded"}), 400
+
+        # Read CSV file
+        rows = _read_csv_file(file_obj)
+        if not rows:
+            return jsonify({"success": False, "message": "CSV file is empty or invalid"}), 400
+
+        shoe_rows = []
+        for row in rows:
+            # We support multiple casing variants for headers
+            item_name = _get_row_value(row, ["Item Name", "item_name", "item", "Item"])
+            size = _get_row_value(row, ["Size", "size"])
+            price = _to_float(_get_row_value(row, ["Price", "price"]), 0.0)
+            stock = _to_int(_get_row_value(row, ["Stock", "stock"]), 0)
+
+            if not item_name or not size:
+                continue
+
+            shoe_rows.append({
+                "school_id": school_id,
+                "item_name": str(item_name).strip(),
+                "size": str(size).strip(),
+                "price": price,
+                "stock": stock
+            })
+
+        if not shoe_rows:
+            return jsonify({"success": False, "message": "No valid shoe stock rows parsed. Please check headers: Item Name, Size, Price, Stock"}), 400
+
+        # Replace existing shoe stocks for this school
+        try:
+            supabase.table("shoe_stocks").delete().eq("school_id", school_id).execute()
+            _insert_rows_in_chunks("shoe_stocks", shoe_rows)
+        except Exception as e:
+            print(f"Failed database writing for shoe_stocks: {str(e)}")
+            return jsonify({"success": False, "message": f"Database error: {str(e)}"}), 500
+
+        return jsonify({
+            "success": True,
+            "message": f"Successfully uploaded {len(shoe_rows)} shoe stock records",
+            "count": len(shoe_rows)
+        }), 200
+    except Exception as e:
+        print(f"Upload shoe stocks error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+
+@schools_bp.route("/stocks/shoes/delete/<item_id>", methods=["DELETE"])
+def delete_shoe_stock(item_id):
+    """Delete a specific shoe stock record"""
+    try:
+        supabase.table("shoe_stocks").delete().eq("id", item_id).execute()
+        return jsonify({"success": True, "message": "Shoe stock record deleted successfully"}), 200
+    except Exception as e:
+        print(f"Delete shoe stock error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+
+@schools_bp.route("/stocks/shoes/invoice", methods=["POST"])
+def create_shoe_invoice():
+    """Create a new shoe invoice and decrement stock"""
+    try:
+        data = request.get_json(silent=True) or {}
+        school_id = data.get("school_id")
+        student_id = data.get("student_id")
+        item_name = data.get("item_name")
+        size = data.get("size")
+        quantity = int(data.get("quantity", 1))
+        unit_price = float(data.get("unit_price", 0.0))
+        created_by = data.get("created_by", "Staff")
+
+        if not school_id or not student_id or not item_name or not size:
+            return jsonify({"success": False, "message": "Missing required fields"}), 400
+
+        # Generate a unique shoe invoice number like SHOE-INV-00001
+        try:
+            response = supabase.table("shoe_invoices")\
+                .select("invoice_number")\
+                .ilike("invoice_number", "SHOE-INV-0%")\
+                .order("invoice_number", desc=True)\
+                .limit(1)\
+                .execute()
+            
+            last_no = None
+            if response.data and len(response.data) > 0:
+                last_no = response.data[0].get("invoice_number")
+            
+            next_num = 1
+            if last_no and last_no.startswith("SHOE-INV-"):
+                try:
+                    numeric_part = last_no.replace("SHOE-INV-", "").strip()
+                    next_num = int(numeric_part) + 1
+                except Exception:
+                    next_num = 1
+            
+            invoice_number = f"SHOE-INV-{next_num:05d}"
+        except Exception as e:
+            print(f"Error generating shoe invoice sequence: {e}")
+            import random
+            random_suffix = "".join(random.choices("0123456789", k=5))
+            invoice_number = f"SHOE-INV-{random_suffix}"
+
+        # 1. Insert shoe_invoice
+        total = quantity * unit_price
+        invoice_payload = {
+            "school_id": school_id,
+            "student_id": student_id,
+            "invoice_number": invoice_number,
+            "created_by": created_by,
+            "status": "Paid",
+            "total": total
+        }
+        inv_res = supabase.table("shoe_invoices").insert(invoice_payload).execute()
+        if not inv_res.data:
+            return jsonify({"success": False, "message": "Failed to create shoe invoice"}), 500
+        
+        invoice_id = inv_res.data[0]["id"]
+
+        # 2. Insert shoe_invoice_item
+        item_payload = {
+            "invoice_id": invoice_id,
+            "item_name": item_name,
+            "size": size,
+            "quantity": quantity,
+            "unit_price": unit_price
+        }
+        supabase.table("shoe_invoice_items").insert(item_payload).execute()
+
+        # 3. Decrement stock in shoe_stocks
+        try:
+            stock_record = supabase.table("shoe_stocks")\
+                .select("id, stock")\
+                .eq("school_id", school_id)\
+                .eq("item_name", item_name)\
+                .eq("size", size)\
+                .execute()
+            
+            if stock_record.data:
+                rec = stock_record.data[0]
+                current_stock = int(rec.get("stock", 0))
+                new_stock = max(0, current_stock - quantity)
+                supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
+        except Exception as e:
+            print(f"[SHOE INVOICE] Stock decrement error: {e}")
+
+        return jsonify({
+            "success": True,
+            "message": "Shoe invoice created successfully",
+            "invoice": inv_res.data[0]
+        }), 201
+    except Exception as e:
+        print(f"Create shoe invoice error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+
+@schools_bp.route("/stocks/shoes/invoices", methods=["GET"])
+def get_shoe_invoices():
+    """Get all shoe invoices for a school with student info"""
+    try:
+        school_id = request.args.get("school_id")
+        if not school_id:
+            return jsonify({"success": False, "message": "School ID is required"}), 400
+
+        # We fetch invoices first
+        inv_resp = supabase.table("shoe_invoices").select("*").eq("school_id", school_id).order("created_at", desc=True).execute()
+        invoices = inv_resp.data or []
+
+        if not invoices:
+            return jsonify({"success": True, "invoices": []}), 200
+
+        # Fetch student names in batches or join them
+        student_ids = list({inv["student_id"] for inv in invoices if inv.get("student_id")})
+        
+        students_map = {}
+        if student_ids:
+            # Chunk student IDs to prevent URL length issues
+            for i in range(0, len(student_ids), 100):
+                chunk = student_ids[i:i+100]
+                std_resp = supabase.table("students").select("id, student_name, std").in_("id", chunk).execute()
+                for s in (std_resp.data or []):
+                    students_map[s["id"]] = s
+
+        # Combine student info into invoices response
+        for inv in invoices:
+            student = students_map.get(inv.get("student_id"), {})
+            inv["student_name"] = student.get("student_name", "Unknown Student")
+            inv["std"] = student.get("std", "-")
+
+        return jsonify({"success": True, "invoices": invoices}), 200
+    except Exception as e:
+        print(f"Get shoe invoices error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}", "invoices": []}), 500
+
+@schools_bp.route("/stocks/shoes/invoices/<invoice_id>", methods=["GET"])
+def get_shoe_invoice_details(invoice_id):
+    """Get detailed shoe invoice and its items"""
+    try:
+        inv_res = supabase.table("shoe_invoices").select("*").eq("id", invoice_id).execute()
+        if not inv_res.data:
+            return jsonify({"success": False, "message": "Invoice not found"}), 404
+        
+        invoice = inv_res.data[0]
+        
+        # Get items
+        items_res = supabase.table("shoe_invoice_items").select("*").eq("invoice_id", invoice_id).execute()
+        items = items_res.data or []
+        
+        # Get student
+        student_res = supabase.table("students").select("*").eq("id", invoice["student_id"]).execute()
+        student = student_res.data[0] if student_res.data else {}
+        
+        return jsonify({
+            "success": True,
+            "invoice": invoice,
+            "items": items,
+            "student": student
+        }), 200
+    except Exception as e:
+        print(f"Get shoe invoice details error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500

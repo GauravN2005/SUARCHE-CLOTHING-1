@@ -51,6 +51,9 @@ const state = {
     activeUploadedFileId: null,
     selectedStudentIds: new Set(),
     stocks: [],
+    shoeStocks: [],
+    shoesStudentsCurrentPage: 1,
+    activeShoesTab: 'students',
     paymentMode: 'cash',
     lastStudentsFetchedAt: 0,
     lastInvoicesFetchedAt: 0,
@@ -540,6 +543,7 @@ function restoreSessionIfAvailable() {
 
             // Show all sections/actions for both admin and worker.
             document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+            updateShoesSectionVisibility();
 
             showView('app-shell');
             loadUniformCatalog().finally(() => {
@@ -1001,6 +1005,7 @@ function switchNav(target) {
         else el.classList.remove('active');
     });
 
+    if (target === 'dashboard') updateShoesSectionVisibility();
     if (target === 'students-list') renderStudentsTable(document.getElementById('search-student')?.value || '');
     if (target === 'parents') renderParentsTable();
     if (target === 'invoices') fetchInvoices();
@@ -1008,6 +1013,14 @@ function switchNav(target) {
         fetchInvoices().finally(() => renderDraftBillsWithPendingItems());
     }
     if (target === 'stocks') loadStocks();
+    if (target === 'shoes') {
+        loadShoeStocks();
+        fetchStudents().finally(() => {
+            renderShoesStudentsTable(document.getElementById('search-shoes-student')?.value || '', true);
+        });
+        loadShoeInvoices();
+        switchShoesTab(state.activeShoesTab || 'students');
+    }
     if (target === 'billing') {
         Promise.all([fetchStudents(), fetchInvoices()])
             .finally(() => renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || ''));
@@ -1019,6 +1032,20 @@ function switchNav(target) {
             return;
         }
         setupBillingView();
+    }
+}
+
+function updateShoesSectionVisibility() {
+    const cardShoes = document.getElementById('card-shoes');
+    if (!cardShoes) return;
+    
+    const targetSchoolId = 'b83340e5-e2ba-46e8-ab63-19f343fd3db3';
+    const activeId = state.activeSchool?.id ? String(state.activeSchool.id) : '';
+    
+    if (activeId === targetSchoolId) {
+        cardShoes.classList.remove('hidden');
+    } else {
+        cardShoes.classList.add('hidden');
     }
 }
 
@@ -1038,6 +1065,7 @@ function continueWorkerToDashboard() {
 
     // Show all sections/actions for both admin and worker.
     document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+    updateShoesSectionVisibility();
 
     showView('app-shell');
     persistActiveTabSession('dashboard');
@@ -1065,6 +1093,7 @@ function continueToDashboard() {
 
     // Show all sections/actions for both admin and worker.
     document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+    updateShoesSectionVisibility();
 
     showView('app-shell');
     persistActiveTabSession('dashboard');
@@ -3888,6 +3917,12 @@ function getCurrentPaperBillInvoiceNumber() {
 function closeBillModal() {
     closeModal('bill-draft-modal');
 
+    const activeTab = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY);
+    if (activeTab === 'shoes') {
+        switchNav('shoes');
+        return;
+    }
+
     const orderedStudents = getStudentsInWorkOrder();
     const currentStudentId = String(state.activeBillingStudent?.id || '');
     const currentIndex = orderedStudents.findIndex((s) => String(s.id || '') === currentStudentId);
@@ -4276,6 +4311,7 @@ function initApp() {
     });
 
     document.getElementById('search-student')?.addEventListener('input', debounce((e) => renderStudentsTable(e.target.value || '', true)));
+    document.getElementById('search-shoes-student')?.addEventListener('input', debounce((e) => renderShoesStudentsTable(e.target.value || '', true)));
     document.getElementById('search-billing-student')?.addEventListener('input', debounce((e) => renderBillingStudentsTable(e.target.value || '', true)));
     document.getElementById('search-items')?.addEventListener('input', debounce((e) => renderPOSItems(e.target.value || '')));
     document.getElementById('search-items-student')?.addEventListener('input', debounce((e) => renderStudentPOSItems(e.target.value || '')));
@@ -4313,6 +4349,15 @@ function initApp() {
         const file = e.target.files?.[0];
         const disp = document.getElementById('stock-file-display');
         const name = document.getElementById('stock-file-name');
+        if (!file || !disp || !name) return;
+        name.textContent = file.name;
+        disp.classList.remove('hidden');
+    });
+
+    document.getElementById('shoe-file-input')?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        const disp = document.getElementById('shoe-file-display');
+        const name = document.getElementById('shoe-file-name');
         if (!file || !disp || !name) return;
         name.textContent = file.name;
         disp.classList.remove('hidden');
@@ -4466,6 +4511,570 @@ function setInvoiceStatusFilter(value) {
 
     renderInvoicesTable();
     renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', true);
+}
+
+// ==================== SHOE STOCKS MANAGEMENT ====================
+
+function uploadShoeStocks() {
+    const file = document.getElementById('shoe-file-input')?.files?.[0];
+    if (!file || !state.activeSchool?.id) {
+        showToast('Select a file and ensure school is selected first.', 'error');
+        return;
+    }
+
+    const lowerName = String(file.name || '').toLowerCase();
+    if (!lowerName.endsWith('.csv')) {
+        showToast('Shoe stock upload supports CSV only. Please save your XLS/XLSX file as .csv first.', 'error');
+        return;
+    }
+
+    const btn = document.getElementById('btn-upload-shoes');
+    if (btn) btn.disabled = true;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('school_id', state.activeSchool.id);
+
+    fetch(`${API_BASE}/stocks/shoes/upload`, { method: 'POST', body: formData })
+        .then(async res => {
+            let data = {};
+            try {
+                data = await res.json();
+            } catch (e) {
+                data = {};
+            }
+            return { status: res.status, data };
+        })
+        .then(({ status, data }) => {
+            if (btn) btn.disabled = false;
+
+            if (status >= 200 && status < 300 && data.success) {
+                showToast(data.message || `Successfully uploaded ${data.count || 0} shoe stock records`);
+                // Clear file input
+                document.getElementById('shoe-file-input').value = '';
+                document.getElementById('shoe-file-display').classList.add('hidden');
+                // Reload shoes table
+                loadShoeStocks();
+                return;
+            }
+
+            const prefix = status >= 400 ? 'Upload failed: ' : '';
+            showToast(prefix + (data.error || data.message || 'Failed to upload shoe stocks'), 'error');
+        })
+        .catch(err => {
+            if (btn) btn.disabled = false;
+            console.error('uploadShoeStocks error', err);
+            showToast('Connection error while uploading shoe stocks', 'error');
+        });
+}
+
+function loadShoeStocks() {
+    if (!state.activeSchool?.id) {
+        return;
+    }
+
+    fetch(`${API_BASE}/stocks/shoes?school_id=${encodeURIComponent(state.activeSchool.id)}`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.success && Array.isArray(data.stocks)) {
+                state.shoeStocks = data.stocks || [];
+                renderShoeStocksTable();
+            } else {
+                state.shoeStocks = [];
+                renderShoeStocksTable();
+            }
+        })
+        .catch(err => {
+            console.error('loadShoeStocks error', err);
+            state.shoeStocks = [];
+            renderShoeStocksTable();
+        });
+}
+
+function renderShoeStocksTable() {
+    const table = document.getElementById('shoes-table')?.querySelector('tbody');
+    const emptyMsg = document.getElementById('empty-shoes');
+
+    if (!table || !emptyMsg) return;
+
+    table.innerHTML = '';
+
+    if (!state.shoeStocks || state.shoeStocks.length === 0) {
+        emptyMsg.classList.remove('hidden');
+        return;
+    }
+
+    emptyMsg.classList.add('hidden');
+
+    const sortedShoes = [...state.shoeStocks].sort((a, b) => {
+        const itemCmp = String(a.item_name || '').localeCompare(String(b.item_name || ''));
+        if (itemCmp !== 0) return itemCmp;
+        return String(a.size || '').localeCompare(String(b.size || ''));
+    });
+
+    sortedShoes.forEach((shoe) => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td>${shoe.item_name || '-'}</td>
+            <td>${shoe.size || '-'}</td>
+            <td>₹${Number(shoe.price || 0).toFixed(2)}</td>
+            <td>
+                <span class="badge ${shoe.stock > 10 ? 'badge-success' : shoe.stock > 0 ? 'badge-warning' : 'badge-danger'}">
+                    ${shoe.stock ?? 0}
+                </span>
+            </td>
+            <td>
+                <button class="btn btn-icon text-danger" onclick="deleteShoeStock('${shoe.id}')" title="Delete record" style="padding: 4px; border: none; background: transparent; cursor: pointer;">
+                    <i class="ph ph-trash" style="font-size: 1.2rem;"></i>
+                </button>
+            </td>
+        `;
+        table.appendChild(row);
+    });
+}
+
+function deleteShoeStock(itemId) {
+    if (!confirm('Are you sure you want to delete this shoe stock record?')) {
+        return;
+    }
+
+    fetch(`${API_BASE}/stocks/shoes/delete/${itemId}`, { method: 'DELETE' })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                showToast(data.message || 'Shoe stock record deleted successfully');
+                loadShoeStocks();
+            } else {
+                showToast(data.message || 'Failed to delete shoe stock record', 'error');
+            }
+        })
+        .catch(err => {
+            console.error('deleteShoeStock error', err);
+            showToast('Connection error while deleting shoe stock record', 'error');
+        });
+}
+
+// ==================== SHOES INVOICING & SUBSECTION SYSTEM ====================
+
+const SHOES_STUDENTS_PER_PAGE = 10;
+
+function switchShoesTab(tabName) {
+    state.activeShoesTab = tabName;
+    
+    // Toggle active classes on tab buttons
+    const btnStudents = document.getElementById('btn-tab-shoes-students');
+    const btnInvoices = document.getElementById('btn-tab-shoes-invoices');
+    
+    if (btnStudents && btnInvoices) {
+        if (tabName === 'students') {
+            btnStudents.className = 'btn btn-primary';
+            btnInvoices.className = 'btn btn-outline';
+            document.getElementById('shoes-tab-students')?.classList.remove('hidden');
+            document.getElementById('shoes-tab-invoices')?.classList.add('hidden');
+            renderShoesStudentsTable(document.getElementById('search-shoes-student')?.value || '');
+        } else {
+            btnStudents.className = 'btn btn-outline';
+            btnInvoices.className = 'btn btn-primary';
+            document.getElementById('shoes-tab-students')?.classList.add('hidden');
+            document.getElementById('shoes-tab-invoices')?.classList.remove('hidden');
+            loadShoeInvoices();
+        }
+    }
+}
+
+function renderShoesStudentsTable(filterText = '', resetPage = false) {
+    const tbody = document.querySelector('#shoes-students-table tbody');
+    const tableWrapper = document.getElementById('shoes-students-table')?.parentElement;
+    const empty = document.getElementById('empty-shoes-students');
+    const paginationControls = document.getElementById('shoes-students-pagination');
+    if (!tbody) return;
+
+    if (resetPage) {
+        state.shoesStudentsCurrentPage = 1;
+    }
+
+    const lower = String(filterText || '').toLowerCase();
+    const filtered = state.students.filter(s =>
+        s.name.toLowerCase().includes(lower) ||
+        s.std.toLowerCase().includes(lower) ||
+        String(s.house || '').toLowerCase().includes(lower)
+    );
+
+    tbody.innerHTML = '';
+
+    if (!filtered.length) {
+        if (empty) empty.classList.remove('hidden');
+        if (tableWrapper) tableWrapper.classList.add('hidden');
+        if (paginationControls) paginationControls.style.display = 'none';
+        return;
+    }
+
+    if (empty) empty.classList.add('hidden');
+    if (tableWrapper) tableWrapper.classList.remove('hidden');
+    if (paginationControls) paginationControls.style.display = 'flex';
+
+    const totalPages = Math.ceil(filtered.length / SHOES_STUDENTS_PER_PAGE) || 1;
+    if (state.shoesStudentsCurrentPage > totalPages) state.shoesStudentsCurrentPage = totalPages;
+    if (state.shoesStudentsCurrentPage < 1) state.shoesStudentsCurrentPage = 1;
+
+    const startIndex = (state.shoesStudentsCurrentPage - 1) * SHOES_STUDENTS_PER_PAGE;
+    const endIndex = Math.min(startIndex + SHOES_STUDENTS_PER_PAGE, filtered.length);
+    const paginated = filtered.slice(startIndex, endIndex);
+
+    const pageInfo = document.getElementById('shoes-students-page-info');
+    const btnPrev = document.getElementById('btn-shoes-prev-page');
+    const btnNext = document.getElementById('btn-shoes-next-page');
+
+    if (pageInfo) pageInfo.textContent = `Page ${state.shoesStudentsCurrentPage} of ${totalPages}`;
+    if (btnPrev) btnPrev.disabled = state.shoesStudentsCurrentPage === 1;
+    if (btnNext) btnNext.disabled = state.shoesStudentsCurrentPage === totalPages;
+
+    paginated.forEach(s => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>#${s.sNo}</td>
+            <td><span class="badge badge-outline">${s.std}</span></td>
+            <td class="font-medium">${s.name}</td>
+            <td>${s.gender || '-'}</td>
+            <td>${s.house || '-'}</td>
+            <td>${s.phone}</td>
+            <td class="text-right">
+                <div class="dropdown" id="dropdown-shoes-${s.id}">
+                    <button class="dropdown-toggle" onclick="toggleDropdown('shoes-${s.id}')"><i class="ph ph-dots-three"></i></button>
+                    <div class="dropdown-menu">
+                        <button class="dropdown-item" onclick="openCreateShoeInvoiceModal('${s.id}')">
+                            <i class="ph ph-receipt" style="margin-right: .5rem;"></i> Create Shoe Invoice
+                        </button>
+                    </div>
+                </div>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function changeShoesStudentsPage(delta) {
+    state.shoesStudentsCurrentPage += delta;
+    renderShoesStudentsTable(document.getElementById('search-shoes-student')?.value || '');
+}
+
+function openCreateShoeInvoiceModal(studentId) {
+    // Close the dropdown first
+    const dropdown = document.getElementById(`dropdown-shoes-${studentId}`);
+    if (dropdown) dropdown.classList.remove('show');
+
+    const student = state.students.find(s => s.id === studentId);
+    if (!student) {
+        showToast('Student not found', 'error');
+        return;
+    }
+
+    // Set modal student references
+    document.getElementById('shoe-invoice-student-id').value = studentId;
+    document.getElementById('shoe-invoice-student-name').textContent = `Create Shoe Invoice - ${student.name}`;
+    document.getElementById('shoe-invoice-qty').value = '1';
+
+    // Populate Shoe Product Select
+    const itemSelect = document.getElementById('shoe-invoice-item');
+    if (!itemSelect) return;
+    
+    itemSelect.innerHTML = '';
+
+    // Extract unique shoe items from loaded shoeStocks
+    const uniqueItems = [...new Set(state.shoeStocks.map(s => s.item_name))].sort();
+    
+    if (uniqueItems.length === 0) {
+        showToast('Please upload shoe stock inventory first.', 'warning');
+        return;
+    }
+
+    uniqueItems.forEach(item => {
+        const opt = document.createElement('option');
+        opt.value = item;
+        opt.textContent = item;
+        itemSelect.appendChild(opt);
+    });
+
+    // Open modal
+    openModal('create-shoe-invoice-modal');
+
+    // Trigger product change to load sizes and prices
+    handleShoeProductChange();
+}
+
+function handleShoeProductChange() {
+    const itemSelect = document.getElementById('shoe-invoice-item');
+    const sizeSelect = document.getElementById('shoe-invoice-size');
+    if (!itemSelect || !sizeSelect) return;
+
+    const selectedItem = itemSelect.value;
+    sizeSelect.innerHTML = '';
+
+    // Get sizes available for this item
+    const sizes = state.shoeStocks
+        .filter(s => s.item_name === selectedItem)
+        .map(s => s.size);
+    
+    // Sort sizes logically: Child sizes (e.g. 7c, 8c... 13c) first, then regular sizes (e.g. 1, 2... 10)
+    const uniqueSizes = [...new Set(sizes)].sort((a, b) => {
+        const lowerA = String(a).toLowerCase().trim();
+        const lowerB = String(b).toLowerCase().trim();
+        
+        const hasCA = lowerA.endsWith('c');
+        const hasCB = lowerB.endsWith('c');
+        
+        if (hasCA && !hasCB) return -1;
+        if (!hasCA && hasCB) return 1;
+        
+        const numA = parseInt(lowerA, 10);
+        const numB = parseInt(lowerB, 10);
+        
+        if (!isNaN(numA) && !isNaN(numB)) {
+            return numA - numB;
+        }
+        
+        return lowerA.localeCompare(lowerB);
+    });
+
+    uniqueSizes.forEach(sz => {
+        const opt = document.createElement('option');
+        opt.value = sz;
+        opt.textContent = sz;
+        sizeSelect.appendChild(opt);
+    });
+
+    // Trigger size change to fetch price
+    handleShoeSizeChange();
+}
+
+function handleShoeSizeChange() {
+    const itemSelect = document.getElementById('shoe-invoice-item');
+    const sizeSelect = document.getElementById('shoe-invoice-size');
+    const priceLabel = document.getElementById('shoe-invoice-price-label');
+    
+    if (!itemSelect || !sizeSelect || !priceLabel) return;
+
+    const selectedItem = itemSelect.value;
+    const selectedSize = sizeSelect.value;
+
+    // Find price in shoeStocks
+    const record = state.shoeStocks.find(s => s.item_name === selectedItem && s.size === selectedSize);
+    const price = record ? Number(record.price || 0) : 0.0;
+
+    priceLabel.textContent = `₹${price.toFixed(2)}`;
+    priceLabel.setAttribute('data-price', price);
+
+    // Update grand total
+    updateShoeGrandTotal();
+}
+
+function changeShoeQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-qty');
+    if (!qtyInput) return;
+
+    let qty = parseInt(qtyInput.value, 10) || 1;
+    qty = Math.max(1, qty + delta);
+    qtyInput.value = qty;
+
+    updateShoeGrandTotal();
+}
+
+function updateShoeGrandTotal() {
+    const priceLabel = document.getElementById('shoe-invoice-price-label');
+    const qtyInput = document.getElementById('shoe-invoice-qty');
+    const totalLabel = document.getElementById('shoe-invoice-total-label');
+
+    if (!priceLabel || !qtyInput || !totalLabel) return;
+
+    const price = parseFloat(priceLabel.getAttribute('data-price') || 0);
+    const qty = parseInt(qtyInput.value, 10) || 1;
+    const grandTotal = price * qty;
+
+    totalLabel.textContent = `₹${grandTotal.toFixed(2)}`;
+}
+
+function generateShoeInvoice() {
+    const studentId = document.getElementById('shoe-invoice-student-id').value;
+    const itemName = document.getElementById('shoe-invoice-item').value;
+    const size = document.getElementById('shoe-invoice-size').value;
+    const qty = parseInt(document.getElementById('shoe-invoice-qty').value, 10) || 1;
+    const priceLabel = document.getElementById('shoe-invoice-price-label');
+    const price = priceLabel ? parseFloat(priceLabel.getAttribute('data-price') || 0) : 0;
+
+    if (!studentId || !itemName || !size) {
+        showToast('Please select all invoice options', 'error');
+        return;
+    }
+
+    const btn = document.getElementById('btn-submit-shoe-invoice');
+    if (btn) btn.disabled = true;
+
+    const payload = {
+        school_id: state.activeSchool.id,
+        student_id: studentId,
+        item_name: itemName,
+        size: size,
+        quantity: qty,
+        unit_price: price,
+        created_by: state.user?.username || state.user?.email || 'Staff'
+    };
+
+    fetch(`${API_BASE}/stocks/shoes/invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (btn) btn.disabled = false;
+        if (data.success) {
+            showToast(data.message || 'Shoe invoice generated successfully!');
+            closeModal('create-shoe-invoice-modal');
+            
+            // Reload shoe stocks to reflect decremented quantities
+            loadShoeStocks();
+            // Switch to invoices tab and reload invoices
+            switchShoesTab('invoices');
+        } else {
+            showToast(data.message || 'Failed to generate shoe invoice', 'error');
+        }
+    })
+    .catch(err => {
+        if (btn) btn.disabled = false;
+        console.error('generateShoeInvoice error', err);
+        showToast('Connection error while generating shoe invoice', 'error');
+    });
+}
+
+function loadShoeInvoices() {
+    if (!state.activeSchool?.id) return;
+
+    fetch(`${API_BASE}/stocks/shoes/invoices?school_id=${encodeURIComponent(state.activeSchool.id)}`)
+    .then(res => res.json())
+    .then(data => {
+        if (data.success && Array.isArray(data.invoices)) {
+            state.shoeInvoices = data.invoices || [];
+            renderShoeInvoicesTable();
+        } else {
+            state.shoeInvoices = [];
+            renderShoeInvoicesTable();
+        }
+    })
+    .catch(err => {
+        console.error('loadShoeInvoices error', err);
+        state.shoeInvoices = [];
+        renderShoeInvoicesTable();
+    });
+}
+
+function renderShoeInvoicesTable() {
+    const table = document.getElementById('shoe-invoices-table')?.querySelector('tbody');
+    const emptyMsg = document.getElementById('empty-shoe-invoices');
+
+    if (!table || !emptyMsg) return;
+
+    table.innerHTML = '';
+
+    if (!state.shoeInvoices || state.shoeInvoices.length === 0) {
+        emptyMsg.classList.remove('hidden');
+        return;
+    }
+
+    emptyMsg.classList.add('hidden');
+
+    state.shoeInvoices.forEach(inv => {
+        const tr = document.createElement('tr');
+        const formattedDate = new Date(inv.created_at).toLocaleDateString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric'
+        });
+        
+        tr.innerHTML = `
+            <td class="font-medium text-teal">${inv.invoice_number}</td>
+            <td class="font-medium">${inv.student_name || '-'}</td>
+            <td><span class="badge badge-outline">${inv.std || '-'}</span></td>
+            <td class="font-bold">₹${Number(inv.total || 0).toFixed(2)}</td>
+            <td>${inv.created_by || 'Staff'}</td>
+            <td>${formattedDate}</td>
+            <td class="text-right">
+                <button class="btn btn-outline btn-sm" onclick="printShoeInvoice('${inv.id}')" title="Print/View Invoice">
+                    <i class="ph ph-printer"></i> Print
+                </button>
+            </td>
+        `;
+        table.appendChild(tr);
+    });
+}
+
+function printShoeInvoice(invoiceId) {
+    fetch(`${API_BASE}/stocks/shoes/invoices/${invoiceId}`)
+    .then(res => res.json())
+    .then(data => {
+        if (data.success && data.invoice) {
+            const inv = data.invoice;
+            const student = data.student || {};
+            const items = data.items || [];
+            
+            // Set paper bill fields
+            setPaperBillText('pb-school-name', state.activeSchool?.name || '-');
+            setPaperBillText('pb-invoice-id', inv.invoice_number || '-');
+            
+            const formattedDate = new Date(inv.created_at).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric'
+            });
+            const formattedTime = new Date(inv.created_at).toLocaleTimeString('en-IN', {
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+            setPaperBillText('pb-date', formattedDate);
+            setPaperBillText('pb-time', formattedTime);
+            setPaperBillText('pb-payment-mode', 'PAID (SHOES)');
+            
+            // Handle stamp image
+            setPaperBillStatusStamp('PAID', true);
+            
+            // Student details
+            setPaperBillText('pb-student-name', student.student_name || student.name || '-');
+            setPaperBillText('pb-student-std', student.std || '-');
+            setPaperBillText('pb-student-roll', student.sr_no || student.sNo || '-');
+            setPaperBillText('pb-phone', student.mobile_no || student.phone || '-');
+
+            // Set items table
+            const tbody = document.getElementById('pb-items-body');
+            if (tbody) {
+                tbody.innerHTML = '';
+                items.forEach((it, idx) => {
+                    const row = document.createElement('tr');
+                    const itemTotal = Number(it.quantity) * Number(it.unit_price);
+                    row.innerHTML = `
+                        <td style="text-align:center">${idx + 1}</td>
+                        <td>${it.item_name} (Size: ${it.size})</td>
+                        <td style="text-align:center; font-weight: bold;"><span style="color: #2e7d32; font-weight: bold;">0</span></td>
+                        <td style="text-align:center; font-weight: bold;">${it.quantity}</td>
+                        <td style="text-align:right">₹${Number(it.unit_price).toFixed(2)}</td>
+                        <td style="text-align:right">₹${itemTotal.toFixed(2)}</td>
+                    `;
+                    tbody.appendChild(row);
+                });
+            }
+
+            setPaperBillText('pb-subtotal', `₹${Number(inv.total).toFixed(2)}`);
+            setPaperBillText('pb-total', `₹${Number(inv.total).toFixed(2)}`);
+            setPaperBillText('pb-amount-words', `Rupees ${Math.round(Number(inv.total))} Only`);
+
+            // Open bill print modal
+            openModal('bill-draft-modal');
+        } else {
+            showToast('Failed to fetch invoice details', 'error');
+        }
+    })
+    .catch(err => {
+        console.error('printShoeInvoice error', err);
+        showToast('Connection error while fetching invoice', 'error');
+    });
 }
 
 document.addEventListener('DOMContentLoaded', initApp);

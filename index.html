@@ -432,6 +432,11 @@
                             <h3>Available Stocks</h3>
                             <p>Manage inventory and upload stock data</p>
                         </div>
+                        <div id="card-shoes" class="action-card card hover-lift admin-only hidden" onclick="switchNav('shoes')">
+                            <div class="action-icon bg-blue-light text-blue"><i class="ph ph-footprints"></i></div>
+                            <h3>Shoes Stock</h3>
+                            <p>Upload and manage shoe stock inventory</p>
+                        </div>
                     </div>
                 </div>
 
@@ -898,8 +903,193 @@
                     </div>
                 </div>
 
+                <!-- Sub-View: Shoes Stock -->
+                <!-- Sub-View: Shoes Stock and Billing -->
+                <div id="subview-shoes" class="subview hidden">
+                    <div class="page-header flex-between" style="margin-bottom: 2rem;">
+                        <div>
+                            <h1 class="page-title">Shoes Management</h1>
+                            <button class="btn btn-text text-sm p-0 m-0" onclick="switchNav('dashboard')">
+                                <i class="ph ph-arrow-left"></i> Back to Dashboard
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Subsection Tabs -->
+                    <div class="tabs-container mb-4" style="border-bottom: 1px solid var(--border-color); padding-bottom: 1rem; display: flex; gap: 1rem;">
+                        <button class="btn btn-primary" id="btn-tab-shoes-students" onclick="switchShoesTab('students')">
+                            <i class="ph ph-users"></i> Students List
+                        </button>
+                        <button class="btn btn-outline" id="btn-tab-shoes-invoices" onclick="switchShoesTab('invoices')">
+                            <i class="ph ph-receipt"></i> Shoes Invoices
+                        </button>
+                    </div>
+
+                    <!-- Subsection 1: Students -->
+                    <div id="shoes-tab-students" class="shoes-tab-content">
+                        <!-- Upload Panel -->
+                        <div class="stocks-upload-panel card mb-4">
+                            <div class="stocks-upload-title">
+                                <i class="ph ph-upload-simple"></i>
+                                <span>Upload Shoe Stock CSV</span>
+                            </div>
+                            <input type="file" id="shoe-file-input" accept=".csv" class="hidden">
+                            <div class="stocks-upload-actions">
+                                <button class="btn btn-outline"
+                                    onclick="document.getElementById('shoe-file-input').click()">
+                                    Choose File
+                                </button>
+                                <button class="btn btn-primary" id="btn-upload-shoes" onclick="uploadShoeStocks()">
+                                    <i class="ph ph-download-simple"></i> Upload
+                                </button>
+                            </div>
+                            <div id="shoe-file-display" class="hidden mt-2">
+                                <span class="badge badge-success" id="shoe-file-name"></span>
+                            </div>
+                            <p class="text-muted text-xs mt-2 mb-0">Required columns: Item Name, Size, Price, Stock</p>
+                        </div>
+
+                        <!-- Student Grid/Table List -->
+                        <div class="card">
+                            <div class="flex-between mb-4 flex-wrap gap-2">
+                                <h3 class="m-0">Student Profiles</h3>
+                                <div class="search-box" style="position: relative; width: 300px;">
+                                    <i class="ph ph-magnifying-glass search-icon" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
+                                    <input type="text" id="search-shoes-student" placeholder="Search student name, std, gender..." class="form-control" style="padding-left: 36px; width: 100%;">
+                                </div>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table" id="shoes-students-table">
+                                    <thead>
+                                        <tr>
+                                            <th>S.No</th>
+                                            <th>Standard</th>
+                                            <th>Name</th>
+                                            <th>Gender</th>
+                                            <th>House</th>
+                                            <th>Mobile</th>
+                                            <th class="text-right">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <!-- Rendered dynamically by JS -->
+                                    </tbody>
+                                </table>
+                                <div id="empty-shoes-students" class="empty-state hidden">
+                                    <i class="ph ph-users"></i>
+                                    <h3>No Students Found</h3>
+                                    <p>No student profiles match your search criteria.</p>
+                                </div>
+                            </div>
+                            <!-- Pagination Controls -->
+                            <div class="pagination flex-between mt-4" id="shoes-students-pagination">
+                                <button class="btn btn-outline btn-sm" id="btn-shoes-prev-page" onclick="changeShoesStudentsPage(-1)">
+                                    <i class="ph ph-caret-left"></i> Previous
+                                </button>
+                                <span class="text-muted text-sm" id="shoes-students-page-info">Page 1 of 1</span>
+                                <button class="btn btn-outline btn-sm" id="btn-shoes-next-page" onclick="changeShoesStudentsPage(1)">
+                                    Next <i class="ph ph-caret-right"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Subsection 2: Shoes Invoices -->
+                    <div id="shoes-tab-invoices" class="shoes-tab-content hidden">
+                        <div class="card">
+                            <h3 class="mb-3">Shoes Billing Registry</h3>
+                            <div class="table-responsive">
+                                <table class="table" id="shoe-invoices-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Invoice No</th>
+                                            <th>Student</th>
+                                            <th>Standard</th>
+                                            <th>Total</th>
+                                            <th>Created By</th>
+                                            <th>Date</th>
+                                            <th class="text-right">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <!-- Rendered dynamically by JS -->
+                                    </tbody>
+                                </table>
+                                <div id="empty-shoe-invoices" class="empty-state hidden">
+                                    <i class="ph ph-receipt"></i>
+                                    <h3>No Shoe Invoices</h3>
+                                    <p>No shoe invoices have been recorded for this school yet.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
             </div> <!-- /content-container -->
         </main>
+    </div>
+
+    <!-- PAGE X: Create Shoe Invoice Modal -->
+    <div id="create-shoe-invoice-modal" class="modal hidden">
+        <div class="modal-overlay" onclick="closeModal('create-shoe-invoice-modal')"></div>
+        <div class="modal-content card slide-up" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3 id="shoe-invoice-student-name">Create Shoe Invoice</h3>
+                <button class="btn-icon" onclick="closeModal('create-shoe-invoice-modal')"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body">
+                <!-- Selected student reference -->
+                <input type="hidden" id="shoe-invoice-student-id">
+
+                <!-- Shoe Item Selection -->
+                <div class="form-group mb-3">
+                    <label class="form-label font-medium mb-1" style="display: block; margin-bottom: 4px;">Select Shoe Type</label>
+                    <select id="shoe-invoice-item" class="form-control" onchange="handleShoeProductChange()" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid var(--border-color);">
+                        <!-- Dynamic items -->
+                    </select>
+                </div>
+
+                <!-- Shoe Size Selection -->
+                <div class="form-group mb-3">
+                    <label class="form-label font-medium mb-1" style="display: block; margin-bottom: 4px;">Select Size</label>
+                    <select id="shoe-invoice-size" class="form-control" onchange="handleShoeSizeChange()" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid var(--border-color);">
+                        <!-- Dynamic sizes -->
+                    </select>
+                </div>
+
+                <!-- Price and Qty Card -->
+                <div class="card p-md mb-4 bg-light border" style="background-color: var(--bg-light); border: 1px solid var(--border-color); border-radius: 8px; padding: 1.2rem; margin-top: 1rem; margin-bottom: 1.5rem;">
+                    <div class="flex-between mb-3" style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+                        <span class="text-muted font-medium">Unit Price:</span>
+                        <span class="font-bold text-lg" id="shoe-invoice-price-label">₹0.00</span>
+                    </div>
+
+                    <!-- Quantity counter -->
+                    <div class="flex-between mb-3" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                        <span class="text-muted font-medium">Quantity:</span>
+                        <div class="quantity-counter" style="display: flex; align-items: center; gap: 0.5rem;">
+                            <button class="btn btn-outline" style="padding: 4px 12px; font-weight: bold; border-radius: 4px;" onclick="changeShoeQuantity(-1)">-</button>
+                            <input type="number" id="shoe-invoice-qty" value="1" min="1" readonly style="width: 50px; text-align: center; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 4px;">
+                            <button class="btn btn-outline" style="padding: 4px 12px; font-weight: bold; border-radius: 4px;" onclick="changeShoeQuantity(1)">+</button>
+                        </div>
+                    </div>
+
+                    <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 0.75rem 0;">
+
+                    <div class="flex-between" style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+                        <span class="font-bold text-teal">Grand Total:</span>
+                        <span class="font-bold text-xl text-teal" id="shoe-invoice-total-label" style="color: var(--teal); font-size: 1.3rem;">₹0.00</span>
+                    </div>
+                </div>
+
+                <div class="flex-end gap-2" style="display: flex; justify-content: flex-end; gap: 0.75rem;">
+                    <button class="btn btn-outline" onclick="closeModal('create-shoe-invoice-modal')">Cancel</button>
+                    <button class="btn btn-primary" id="btn-submit-shoe-invoice" onclick="generateShoeInvoice()">
+                        <i class="ph ph-receipt"></i> Generate Invoice
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- PAGE X: Add Student Modal -->
@@ -1137,7 +1327,7 @@
 
     <!-- Paper Bill Draft Modal -->
     <div id="bill-draft-modal" class="modal hidden">
-        <div class="modal-overlay" onclick="closeModal('bill-draft-modal')"></div>
+        <div class="modal-overlay" onclick="closeBillModal()"></div>
         <div class="modal-content slide-up">
             <!-- The paper receipt (two copies on one A4 print) -->
             <div class="paper-bill-sheet">
