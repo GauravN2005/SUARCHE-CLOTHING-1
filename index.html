@@ -16,8 +16,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Phosphor Icons: clean, minimal icons -->
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
-    <!-- SheetJS for Excel parsing -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- xlsx-js-style for styled Excel Exports -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
     <!-- Production API Base URL Configuration -->
     <script src="deploy-config.js"></script>
     <link rel="stylesheet" href="style.css?v=5">
@@ -591,7 +591,7 @@
                                 <i class="ph ph-magnifying-glass"></i>
                                 <input type="text" placeholder="Search invoices...">
                             </div>
-                            <div class="invoice-filter-chip">
+                            <div class="invoice-filter-chip" style="display: none;">
                                 <i class="ph ph-funnel"></i>
                                 <label for="invoice-status-filter">Status</label>
                                 <select id="invoice-status-filter" class="invoice-filter-select" onchange="setInvoiceStatusFilter(this.value)">

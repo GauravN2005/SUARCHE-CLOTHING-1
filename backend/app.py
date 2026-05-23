@@ -1,6 +1,7 @@
 # Main Flask Application
 from flask import Flask, jsonify
 from flask_cors import CORS
+import traceback
 
 # Support both local package imports (`backend.app`) and Vercel's flattened
 # module layout where these files may be loaded as top-level modules.
@@ -62,10 +63,15 @@ def not_found(e):
     """Handle 404 errors"""
     return jsonify({"message": "Endpoint not found"}), 404
 
-@app.errorhandler(500)
-def server_error(e):
-    """Handle 500 errors"""
-    return jsonify({"message": "Internal server error"}), 500
+@app.errorhandler(Exception)
+def handle_exception(e):
+    """Handle all unhandled exceptions and print traceback"""
+    print("!!! UNHANDLED EXCEPTION !!!")
+    traceback.print_exc()
+    response_data = {"message": f"Server error: {str(e)}"}
+    if app.config.get("DEBUG", False):
+        response_data["traceback"] = traceback.format_exc()
+    return jsonify(response_data), 500
 
 if __name__ == "__main__":
     # Run the development server

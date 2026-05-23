@@ -239,15 +239,38 @@ def _build_stock_rows(price_rows, school_id):
         if not item:
             continue
 
-        stock_rows.append({
-            "school_id": school_id,
-            "standard": standard,
-            "item": item,
-            "gender": gender,
-            "size": size,
-            "price": price,
-            "stock": stock,
-        })
+        normalized_gender = gender.strip().lower()
+        if normalized_gender not in ["boy", "girl"]:
+            # For unisex/unsized items, store duplicate records for boy and girl
+            # to prevent PostgreSQL database trigger exceptions during invoice creation.
+            stock_rows.append({
+                "school_id": school_id,
+                "standard": standard,
+                "item": item,
+                "gender": "boy",
+                "size": size,
+                "price": price,
+                "stock": stock,
+            })
+            stock_rows.append({
+                "school_id": school_id,
+                "standard": standard,
+                "item": item,
+                "gender": "girl",
+                "size": size,
+                "price": price,
+                "stock": stock,
+            })
+        else:
+            stock_rows.append({
+                "school_id": school_id,
+                "standard": standard,
+                "item": item,
+                "gender": normalized_gender,
+                "size": size,
+                "price": price,
+                "stock": stock,
+            })
 
     return stock_rows
 
@@ -458,6 +481,24 @@ def get_uniform_catalog(school_id):
                 print(f"Get uniform catalog error for school {school_id}: {e}")
                 stock_rows = []
             items = _build_catalog_rows(stock_rows, school_id)
+
+        # Fallback for local development: if Supabase returned no items,
+        # try to load a pre-generated catalog JSON from backend_data/<school_id>_catalog.json
+        if not items:
+            try:
+                data_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'backend_data'))
+                local_catalog_path = os.path.join(data_dir, f"{school_id}_catalog.json")
+                print(f"[DEBUG] Looking for local catalog at: {local_catalog_path}")
+                print(f"[DEBUG] exists: {os.path.exists(local_catalog_path)}")
+                if os.path.exists(local_catalog_path):
+                    with open(local_catalog_path, 'r', encoding='utf-8') as fh:
+                        import json
+                        parsed = json.load(fh)
+                        if isinstance(parsed, dict) and isinstance(parsed.get('items'), list):
+                            items = parsed.get('items')
+                            print(f"[INFO] Loaded local catalog for school {school_id} from {local_catalog_path}")
+            except Exception as e:
+                print(f"Failed to load local catalog fallback for {school_id}: {e}")
 
         return jsonify({"items": items}), 200
     except Exception as e:

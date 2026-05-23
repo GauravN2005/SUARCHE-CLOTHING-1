@@ -20,7 +20,7 @@ FLASK_ENV=production
 SECRET_KEY=your-very-secure-random-key-here
 SUPABASE_URL=https://hsnlgbtiakdcjydvgkzj.supabase.co/
 SUPABASE_ANON_KEY=your-supabase-anon-key-here
-CORS_ORIGINS=https://your-netlify-domain.netlify.app,https://your-custom-domain.com
+CORS_ORIGINS=https://suarche-clothing-2-frontend.vercel.app,https://your-custom-domain.com
 ```
 
 ### Step 2: Deploy to Render
@@ -42,7 +42,7 @@ CORS_ORIGINS=https://your-netlify-domain.netlify.app,https://your-custom-domain.
      - `SECRET_KEY`: Generate a strong random key
      - `SUPABASE_URL`: Your Supabase URL
      - `SUPABASE_ANON_KEY`: Your Supabase anonymous key
-     - `CORS_ORIGINS`: Your Netlify frontend domain
+   - `CORS_ORIGINS`: `https://suarche-clothing-2-frontend.vercel.app`
 
 6. Deploy and wait for build to complete
 7. **Note the URL** (e.g., `https://shree-tshirt-api.render.com`)
@@ -92,7 +92,7 @@ Or inject via Netlify's environment variables directly in the HTML via a build h
 Go back to Render and update the `CORS_ORIGINS` environment variable to include your Netlify domain:
 
 ```
-CORS_ORIGINS=https://your-project.netlify.app,https://your-custom-domain.com
+CORS_ORIGINS=https://suarche-clothing-2-frontend.vercel.app,https://your-custom-domain.com
 ```
 
 ---

@@ -322,6 +322,7 @@ def get_invoices_by_school(school_id):
         creator_map = {}
         creator_lookup_map = {}
         items_by_invoice_id = {}
+        items_detail_by_invoice_id = {}
         students_table = _resolve_students_table()
         if student_ids and students_table:
             # PostgREST can reject very large IN filters; fetch students in batches.
@@ -394,6 +395,12 @@ def get_invoices_by_school(school_id):
                     if qty <= 0:
                         continue
 
+                    item_dict = dict(row)
+                    item_dict["is_pending"] = bool(item_dict.get("is_pending", False) or (int(item_dict.get("quantity_pending") or 0) > 0))
+                    if invoice_key not in items_detail_by_invoice_id:
+                        items_detail_by_invoice_id[invoice_key] = []
+                    items_detail_by_invoice_id[invoice_key].append(item_dict)
+
                     if invoice_key not in items_by_invoice_id:
                         items_by_invoice_id[invoice_key] = {}
                     items_by_invoice_id[invoice_key][article_name] = items_by_invoice_id[invoice_key].get(article_name, 0) + qty
@@ -425,6 +432,7 @@ def get_invoices_by_school(school_id):
             )
             item["school_name"] = school_name
             item["item_summary"] = items_by_invoice_id.get(invoice_key, {})
+            item["items"] = items_detail_by_invoice_id.get(invoice_key, [])
             enriched.append(item)
 
         return jsonify({
@@ -528,21 +536,6 @@ def create_invoice():
                 uuid.UUID(created_by_user_id)
             except Exception:
                 created_by_user_id = None
-
-        # First pass: check if any items are pending to determine final status
-        has_any_pending = False
-        for raw in items:
-            is_pending = bool(raw.get("is_pending", False))
-            if is_pending:
-                has_any_pending = True
-                break
-
-        # IMPORTANT: Override status based on pending items logic
-        # If ANY items are pending → Draft, otherwise → Paid
-        if has_any_pending:
-            status = "Draft"
-        else:
-            status = "Paid"
 
         normalized_items = []
         total = 0.0
@@ -726,9 +719,8 @@ def create_invoice():
                     "quantity_shipped": line.get("quantity_shipped", 0),
                     "quantity_pending": line.get("quantity_pending", 0),
                 }
-                # Add is_pending field if the column exists in the database
-                if is_pending:
-                    item_payload["is_pending"] = True
+                # Omit is_pending from database write payload as the column may not exist.
+                # It will be derived dynamically on reads.
                 invoice_items_payload.append(item_payload)
             
             try:
@@ -821,9 +813,9 @@ def get_invoice_draft(student_id):
                 "quantity": line.get("quantity") or 0,
                 "size": line.get("size") or "-",
                 "unit_price": line.get("unit_price") or 0,
-                   "is_pending": bool(line.get("is_pending", False)),
-                   "quantity_shipped": line.get("quantity_shipped") or 0,
-                   "quantity_pending": line.get("quantity_pending") or 0,
+                "is_pending": bool(line.get("is_pending", False) or (int(line.get("quantity_pending") or 0) > 0)),
+                "quantity_shipped": line.get("quantity_shipped") or 0,
+                "quantity_pending": line.get("quantity_pending") or 0,
             })
 
         return jsonify({"items": lines}), 200
@@ -877,7 +869,7 @@ def get_invoice_details(invoice_id):
 
         # Ensure items include explicit is_pending boolean for clients
         for it in items:
-            it["is_pending"] = bool(it.get("is_pending", False))
+            it["is_pending"] = bool(it.get("is_pending", False) or (int(it.get("quantity_pending") or 0) > 0))
 
         return jsonify({
             "invoice": invoice,
@@ -1280,12 +1272,15 @@ def mark_item_ready(invoice_id):
                         except Exception:
                             pass
 
-            # Update the item to mark it as ready (is_pending = false)
+            # Update the item to mark it as ready (is_pending = false, quantity_pending = 0, quantity_shipped = quantity)
             try:
-                supabase.table("invoice_items").update({"is_pending": False}).eq("id", matched_item.get("id")).execute()
-            except Exception:
-                # Column might not exist, continue anyway
-                pass
+                update_payload = {
+                    "quantity_pending": 0,
+                    "quantity_shipped": int(matched_item.get("quantity") or 1)
+                }
+                supabase.table("invoice_items").update(update_payload).eq("id", matched_item.get("id")).execute()
+            except Exception as e:
+                print(f"Error marking item ready: {str(e)}")
         except Exception as e:
             print(f"mark_item_ready normalization error: {str(e)}")
             traceback.print_exc()
@@ -1294,7 +1289,7 @@ def mark_item_ready(invoice_id):
         all_items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()
         all_items = all_items_resp.data or []
         
-        has_pending = any(bool(item.get("is_pending", False)) for item in all_items)
+        has_pending = any(bool(item.get("is_pending", False) or (int(item.get("quantity_pending") or 0) > 0)) for item in all_items)
         
         # Update invoice pending status
         try:

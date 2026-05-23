@@ -71,15 +71,36 @@ def main():
             item = norm(row.get("Item") or row.get("item"))
             if item not in wanted:
                 continue
-            rows_to_insert.append({
-                "school_id": args.school_id,
-                "standard": str(row.get("Standard") or row.get("standard") or "").strip(),
-                "item": str(row.get("Item") or row.get("item") or "").strip(),
-                "gender": str(row.get("Gender") or row.get("gender") or "").strip(),
-                "size": str(row.get("size") or row.get("Size") or "").strip(),
-                "price": float(str(row.get("Price") or row.get("price") or "0").strip() or 0),
-                "stock": int(float(str(row.get("Stock") or row.get("stock") or "0").strip() or 0)),
-            })
+            gender_val = str(row.get("Gender") or row.get("gender") or "").strip().lower()
+            if gender_val not in ["boy", "girl"]:
+                rows_to_insert.append({
+                    "school_id": args.school_id,
+                    "standard": str(row.get("Standard") or row.get("standard") or "").strip(),
+                    "item": str(row.get("Item") or row.get("item") or "").strip(),
+                    "gender": "boy",
+                    "size": str(row.get("size") or row.get("Size") or "").strip(),
+                    "price": float(str(row.get("Price") or row.get("price") or "0").strip() or 0),
+                    "stock": int(float(str(row.get("Stock") or row.get("stock") or "0").strip() or 0)),
+                })
+                rows_to_insert.append({
+                    "school_id": args.school_id,
+                    "standard": str(row.get("Standard") or row.get("standard") or "").strip(),
+                    "item": str(row.get("Item") or row.get("item") or "").strip(),
+                    "gender": "girl",
+                    "size": str(row.get("size") or row.get("Size") or "").strip(),
+                    "price": float(str(row.get("Price") or row.get("price") or "0").strip() or 0),
+                    "stock": int(float(str(row.get("Stock") or row.get("stock") or "0").strip() or 0)),
+                })
+            else:
+                rows_to_insert.append({
+                    "school_id": args.school_id,
+                    "standard": str(row.get("Standard") or row.get("standard") or "").strip(),
+                    "item": str(row.get("Item") or row.get("item") or "").strip(),
+                    "gender": gender_val,
+                    "size": str(row.get("size") or row.get("Size") or "").strip(),
+                    "price": float(str(row.get("Price") or row.get("price") or "0").strip() or 0),
+                    "stock": int(float(str(row.get("Stock") or row.get("stock") or "0").strip() or 0)),
+                })
 
     if not rows_to_insert:
         print("No matching rows found in reference CSV")

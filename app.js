@@ -3,15 +3,23 @@
  * Products are loaded from uniform_prices via backend API.
  */
 
-// Dynamic API Base URL - supports both development and production
+// Dynamic API Base URL - supports development, LAN and production
 const getAPIBase = () => {
     if (window.APP_CONFIG && window.APP_CONFIG.API_BASE) {
         return window.APP_CONFIG.API_BASE;
     }
-    // If we're in development (localhost), use localhost:5000
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-        return `${window.location.protocol}//${window.location.hostname}:5000`;
+
+    const host = window.location.hostname || '';
+    const protocol = window.location.protocol || 'http:';
+
+    // Treat common local hostnames and private LAN IP ranges as development
+    const isLocalHostname = host === 'localhost' || host === '0.0.0.0' || host === '127.0.0.1';
+    const isLanIp = /^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+
+    if (isLocalHostname || isLanIp) {
+        return `${protocol}//${host}:5000`;
     }
+
     // In production, fall back to the frontend's Vercel API proxy.
     return '/api/proxy';
 };
@@ -23,6 +31,7 @@ const STORAGE_USER_KEY = 'sut_user';
 const STORAGE_SCHOOL_KEY = 'sut_school_id';
 const STORAGE_ACTIVE_TAB_KEY = 'sut_active_tab';
 const STORAGE_ACTIVE_BILLING_STUDENT_KEY = 'sut_active_billing_student_id';
+const STORAGE_INVOICE_ITEMS_CACHE_KEY = 'sut_invoice_items_cache';
 const FETCH_CACHE_TTL_MS = 10000;
 
 const state = {
@@ -146,58 +155,60 @@ function normalizeItemKey(value) {
     return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function getGenderToken(rawValue) {
-    const raw = String(rawValue || '').trim().toLowerCase();
-    if (raw === 'male' || raw === 'boy' || raw === 'boys') return 'boys';
-    if (raw === 'female' || raw === 'girl' || raw === 'girls') return 'girls';
+function getGenderToken(value) {
+    const token = String(value || '').trim().toLowerCase();
+    if (!token) return '';
+    if (token.startsWith('m') || token.includes('male') || token.includes('boy')) return 'boys';
+    if (token.startsWith('f') || token.includes('female') || token.includes('girl')) return 'girls';
     return '';
 }
 
-function parseStandardNumber(rawValue) {
-    const raw = String(rawValue || '').trim().toLowerCase();
-    if (!raw) return NaN;
-
-    const digitMatch = raw.match(/\d+/);
-    if (digitMatch) return Number(digitMatch[0]);
-
-    const romanMap = { i: 1, v: 5, x: 10 };
-    if (/^[ivx]+$/.test(raw)) {
-        let total = 0;
-        let prev = 0;
-        for (let i = raw.length - 1; i >= 0; i -= 1) {
-            const current = romanMap[raw[i]] || 0;
-            total += current < prev ? -current : current;
-            prev = current;
-        }
-        return total;
+function parseStandardNumber(value) {
+    if (value === null || value === undefined) return NaN;
+    const text = String(value).trim();
+    if (!text) return NaN;
+    // Try to extract a numeric standard (e.g., 'Std 5', '5', '5th')
+    const m = text.match(/(\d+)/);
+    if (m) return Number(m[1]);
+    // Fallback: common words for numbers (one..ten)
+    const words = text.toLowerCase();
+    const map = { 'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10 };
+    for (const k of Object.keys(map)) {
+        if (words.includes(k)) return map[k];
     }
-
-    return Number(raw);
+    return NaN;
 }
 
 function isBoyShirtItem(item) {
-    return normalizeItemKey(item?.name || '') === 'boyshirt';
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('boy') && name.includes('shirt');
 }
 
 function isGirlShirtItem(item) {
-    return normalizeItemKey(item?.name || '') === 'girlshirt';
-}
-
-function isPinaItem(item) {
-    return normalizeItemKey(item?.name || '') === 'pina';
-}
-
-function isHairBandItem(item) {
-    return normalizeItemKey(item?.name || '') === 'hairband';
-}
-
-function isHairBeltItem(item) {
-    return normalizeItemKey(item?.name || '') === 'hairbelt';
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('girl') && name.includes('shirt');
 }
 
 function isPantItem(item) {
-    return normalizeItemKey(item?.name || '') === 'pant';
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('pant') || name.includes('pants');
 }
+
+function isPinaItem(item) {
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('pina') || name.includes('pinafore');
+}
+
+function isHairBandItem(item) {
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('hair') && name.includes('band') || name.includes('rubberband') || name.includes('hairband');
+}
+
+function isHairBeltItem(item) {
+    const name = normalizeItemKey(item?.name || item?.item_name || '');
+    return name.includes('hair') && name.includes('belt') || name.includes('hairbelt');
+}
+
 
 function isSkirtItem(item) {
     return normalizeItemKey(item?.name || '').includes('skirt');
@@ -431,6 +442,49 @@ function persistActiveBillingStudentSession(studentId) {
     } catch (e) {
         console.warn('Unable to persist billing student', e);
     }
+}
+
+function readInvoiceItemsCache() {
+    try {
+        const raw = localStorage.getItem(STORAGE_INVOICE_ITEMS_CACHE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (err) {
+        console.warn('Unable to read invoice items cache', err);
+        return {};
+    }
+}
+
+function writeInvoiceItemsCache(cache) {
+    try {
+        localStorage.setItem(STORAGE_INVOICE_ITEMS_CACHE_KEY, JSON.stringify(cache || {}));
+    } catch (err) {
+        console.warn('Unable to write invoice items cache', err);
+    }
+}
+
+function cacheInvoiceItems(invoiceId, items) {
+    const key = String(invoiceId || '').trim();
+    if (!key) return;
+    const cache = readInvoiceItemsCache();
+    const nextItems = Array.isArray(items) ? items : [];
+    const existingItems = Array.isArray(cache[key]) ? cache[key] : [];
+
+    // Never replace a richer cached invoice with a shorter one-item payload.
+    // This prevents draft-bill refreshes from wiping out the full invoice item list.
+    if (existingItems.length > nextItems.length) {
+        return;
+    }
+
+    cache[key] = nextItems;
+    writeInvoiceItemsCache(cache);
+}
+
+function getCachedInvoiceItems(invoiceId) {
+    const key = String(invoiceId || '').trim();
+    if (!key) return [];
+    const cache = readInvoiceItemsCache();
+    return Array.isArray(cache[key]) ? cache[key] : [];
 }
 
 function clearPersistedSession() {
@@ -899,10 +953,15 @@ function fetchInvoices(options = {}) {
         return Promise.resolve();
     }
 
-    return fetch(`${API_BASE}/invoices/school/${state.activeSchool.id}`)
+        return fetch(`${API_BASE}/invoices/school/${state.activeSchool.id}?status=all`)
         .then(res => res.json())
         .then(data => {
-            state.invoices = Array.isArray(data?.data) ? data.data : [];
+                state.invoices = Array.isArray(data?.data) ? data.data.map(inv => ({
+                    ...inv,
+                    items: Array.isArray(inv?.items) ? inv.items : getCachedInvoiceItems(inv?.id),
+                })) : [];
+                console.log('[debug] fetchInvoices: loaded', state.invoices.length, 'invoices');
+                try { console.log('[debug] fetchInvoices sample ids:', state.invoices.slice(0,5).map(i=>({id:i.id,status:i.status,items: i.items?.length || 0}))); } catch(e){}
             state.invoicesCurrentPage = 1;
             state.lastInvoicesFetchedAt = Date.now();
             renderInvoicesTable();
@@ -916,6 +975,20 @@ function fetchInvoices(options = {}) {
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
         });
 }
+
+    function getInvoiceStatusToken(invoice) {
+        return String(invoice?.status || '').trim().toLowerCase();
+    }
+
+    function invoiceHasPendingItems(invoice) {
+        const items = Array.isArray(invoice?.items) ? invoice.items : getCachedInvoiceItems(invoice?.id);
+        return items.some(item => {
+            const raw = item?.is_pending;
+            const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+            const explicitPending = Number(item?.quantity_pending || 0) > 0;
+            return inferredPending || explicitPending;
+        });
+    }
 
 function switchNav(target) {
     persistActiveTabSession(target);
@@ -1247,11 +1320,9 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
     }
 
     const lower = String(filterText || '').toLowerCase();
-    const selectedFilter = String(state.invoiceStatusFilter || 'all').toLowerCase();
     const filtered = state.invoices.filter(inv => {
         const status = String(inv.status || '').trim().toLowerCase();
-        if (selectedFilter === 'paid' && status !== 'paid') return false;
-        if (selectedFilter === 'draft' && status !== 'draft') return false;
+        if (state.invoiceStatusFilter !== 'all' && status !== state.invoiceStatusFilter) return false;
         const invoiceId = String(inv.id || '').toLowerCase();
         const fallbackId = String(inv.id || 'NA').split('-')[0].toUpperCase();
         let invoiceNumber = String(inv.invoice_number || `INV-${fallbackId}`).toUpperCase();
@@ -1461,17 +1532,29 @@ window.confirmReturnItem = function (invoiceId, itemId) {
 
 function openGeneratedInvoice(invoiceId) {
     if (!invoiceId) return;
+
+    const cachedInvoice = Array.isArray(state.invoices)
+        ? state.invoices.find(inv => String(inv?.id || '') === String(invoiceId || ''))
+        : null;
+
+    const cachedItems = Array.isArray(cachedInvoice?.items) && cachedInvoice.items.length
+        ? cachedInvoice.items
+        : getCachedInvoiceItems(invoiceId);
+    console.log('[debug] openGeneratedInvoice: invoiceId=', invoiceId, 'cachedItemsLen=', (cachedItems && cachedItems.length) || 0);
     fetch(`${API_BASE}/invoices/${invoiceId}/details`)
         .then(res => res.json())
         .then(data => {
             const invoice = data?.invoice || null;
-            const items = Array.isArray(data?.items) ? data.items : [];
+            const fetchedItems = Array.isArray(data?.items) ? data.items : [];
+            const items = fetchedItems.length >= cachedItems.length ? fetchedItems : cachedItems;
+            console.log('[debug] openGeneratedInvoice: fetchedItemsLen=', fetchedItems.length, 'usingItemsLen=', items.length);
             const student = data?.student || null;
             const schoolName = data?.school_name || state.activeSchool?.name || '-';
             if (!invoice) {
                 showToast('Invoice details not found', 'error');
                 return;
             }
+            if (items.length) cacheInvoiceItems(invoiceId, items);
             renderPaperBillFromSavedInvoice(invoice, items, student, schoolName);
         })
         .catch(err => {
@@ -1791,14 +1874,32 @@ async function exportTotalSaleXls() {
         };
 
         const buildArticleColumnsForInvoices = (invoices) => {
-            const articleSet = new Set();
-            knownArticleColumns.forEach((name) => articleSet.add(name));
+            // Use a normalized-key map to dedupe similar item names (e.g. "Pt Suit" variants)
+            const normMap = new Map();
+            knownArticleColumns.forEach((name) => {
+                const key = normalizeItemKey(name);
+                if (!normMap.has(key)) normMap.set(key, name);
+            });
+
             invoices.forEach((inv) => {
                 const invoiceId = String(inv?.id || '').trim();
                 const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
-                Object.keys(articleQtyMap).forEach((name) => articleSet.add(name));
+                Object.keys(articleQtyMap).forEach((name) => {
+                    const key = normalizeItemKey(name);
+                    if (!normMap.has(key)) normMap.set(key, String(name).trim() || name);
+                });
+
+                // also include item names found in detailed items
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                detailedItems.forEach(it => {
+                    const raw = String(it?.item_name || it?.dress || '').trim();
+                    if (!raw) return;
+                    const key = normalizeItemKey(raw);
+                    if (!normMap.has(key)) normMap.set(key, raw);
+                });
             });
-            return Array.from(articleSet).sort((a, b) => a.localeCompare(b));
+
+            return Array.from(normMap.values()).sort((a, b) => a.localeCompare(b));
         };
 
         const cashInvoices = sortBySaleDate(
@@ -1877,7 +1978,7 @@ async function exportTotalSaleXls() {
                 });
                 const entries = Object.entries(sizeMap).filter(([, q]) => q > 0);
                 if (!entries.length) return '-';
-                return entries.map(([s, q]) => `${s}(${q})`).join(', ');
+                return entries.map(([s]) => s).join(', ');
             };
 
             cashInvoices.forEach(inv => {
@@ -1892,10 +1993,12 @@ async function exportTotalSaleXls() {
                 const summaryMap = invoiceArticlesById.get(invoiceId) || {};
 
                 const articleValues = articleColumns.flatMap((name) => {
-                    // match items by name (case-insensitive) against item.item_name or dress
+                    const nameNorm = normalizeItemKey(name);
+                    // match items by normalized name against item.item_name or dress
                     const itemsForArticle = detailedItems.filter(it => {
-                        const nm = String(it?.item_name || it?.dress || '').trim().toLowerCase();
-                        return nm === String(name).trim().toLowerCase() || nm.includes(String(name).trim().toLowerCase());
+                        const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                        const nm = normalizeItemKey(nmRaw);
+                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
                     });
 
                     let qty = 0;
@@ -1904,7 +2007,16 @@ async function exportTotalSaleXls() {
                         qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
+                        // try direct lookup, then normalized-key lookup in summaryMap
                         qty = Number(summaryMap[name] || 0) || 0;
+                        if (!qty) {
+                            for (const k of Object.keys(summaryMap)) {
+                                if (normalizeItemKey(k) === nameNorm) {
+                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    break;
+                                }
+                            }
+                        }
                     }
                     articleTotals[name] += qty;
                     return [qty, sizeLabel];
@@ -1952,13 +2064,29 @@ async function exportTotalSaleXls() {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
             }
 
-            // Style header rows: bold and center, light blue fill
+            // Style header rows: dark top row and lighter subrow, centered, with borders
             const headerRange = XLSX.utils.decode_range(sheet['!ref']);
             for (let r = 0; r <= 1; r++) {
                 for (let c = headerRange.s.c; c <= headerRange.e.c; c++) {
                     const cellRef = XLSX.utils.encode_cell({ r, c });
                     sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
-                    sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true }, fill: { fgColor: { rgb: 'FFAFD3F5' } } };
+                    const alignment = { horizontal: 'center', vertical: 'center' };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } } };
+                    if (r === 0) {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FFFFFFFF' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FF1F4E79' } },
+                            border,
+                        };
+                    } else {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FF000000' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FFB7DDE8' } },
+                            border,
+                        };
+                    }
                 }
             }
 
@@ -2012,7 +2140,7 @@ async function exportTotalSaleXls() {
                 });
                 const entries = Object.entries(sizeMap).filter(([, q]) => q > 0);
                 if (!entries.length) return '-';
-                return entries.map(([s, q]) => `${s}(${q})`).join(', ');
+                return entries.map(([s]) => s).join(', ');
             };
 
             onlineInvoices.forEach(inv => {
@@ -2026,9 +2154,11 @@ async function exportTotalSaleXls() {
                 const summaryMap = invoiceArticlesById.get(invoiceId) || {};
 
                 const articleValues = articleColumns.flatMap((name) => {
+                    const nameNorm = normalizeItemKey(name);
                     const itemsForArticle = detailedItems.filter(it => {
-                        const nm = String(it?.item_name || it?.dress || '').trim().toLowerCase();
-                        return nm === String(name).trim().toLowerCase() || nm.includes(String(name).trim().toLowerCase());
+                        const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                        const nm = normalizeItemKey(nmRaw);
+                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
                     });
 
                     let qty = 0;
@@ -2038,6 +2168,14 @@ async function exportTotalSaleXls() {
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
                         qty = Number(summaryMap[name] || 0) || 0;
+                        if (!qty) {
+                            for (const k of Object.keys(summaryMap)) {
+                                if (normalizeItemKey(k) === nameNorm) {
+                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    break;
+                                }
+                            }
+                        }
                     }
                     articleTotals[name] += qty;
                     return [qty, sizeLabel];
@@ -2084,7 +2222,23 @@ async function exportTotalSaleXls() {
                 for (let c = headerRange2.s.c; c <= headerRange2.e.c; c++) {
                     const cellRef = XLSX.utils.encode_cell({ r, c });
                     sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
-                    sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true }, fill: { fgColor: { rgb: 'FFAFD3F5' } } };
+                    const alignment = { horizontal: 'center', vertical: 'center' };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } } };
+                    if (r === 0) {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FFFFFFFF' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FF1F4E79' } },
+                            border,
+                        };
+                    } else {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FF000000' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FFB7DDE8' } },
+                            border,
+                        };
+                    }
                 }
             }
             sheet['!cols'] = Array(headerRange2.e.c - headerRange2.s.c + 1).fill({ wch: 14 });
@@ -2100,7 +2254,7 @@ async function exportTotalSaleXls() {
         }
 
         console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
-        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`);
+        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`, { bookType: 'xlsx', cellStyles: true });
         console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
         showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
 
@@ -2250,7 +2404,7 @@ async function exportArticleSalesByStandardXls() {
         const dateText = new Date().toISOString().slice(0, 10);
         const fileName = `${schoolName}_article_sales_by_standard_${dateText}.xlsx`;
 
-        XLSX.writeFile(book, fileName);
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
         showToast('Article sales by standard XLS exported successfully.');
     } catch (err) {
         console.error('exportArticleSalesByStandardXls error', err);
@@ -2390,7 +2544,7 @@ async function exportArticleSalesBySize() {
         const dateText = new Date().toISOString().slice(0, 10);
         const fileName = `${schoolName}_student_uniform_sales_${dateText}.xlsx`;
 
-        XLSX.writeFile(book, fileName);
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
         showToast('Student uniform sales XLS exported successfully.');
     } catch (err) {
         console.error('exportArticleSalesBySize error', err);
@@ -2455,7 +2609,7 @@ function exportTotalRemainingStocksXls() {
             const dateText = new Date().toISOString().slice(0, 10);
             const fileName = `${schoolName}_total_remaining_stocks_${dateText}.xlsx`;
 
-            XLSX.writeFile(book, fileName);
+            XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
             showToast('Total remaining stocks XLS exported successfully.');
         })
         .catch((err) => {
@@ -2469,28 +2623,12 @@ function renderInvoicesTable() {
     if (!tbody) return;
     tbody.innerHTML = '';
 
-
-function setInvoiceStatusFilter(value) {
-    const normalized = String(value || 'all').toLowerCase();
-    state.invoiceStatusFilter = ['all', 'paid', 'draft'].includes(normalized) ? normalized : 'all';
-
-    const invoiceSelect = document.getElementById('invoice-status-filter');
-    const billingSelect = document.getElementById('billing-invoice-status-filter');
-    if (invoiceSelect && invoiceSelect.value !== state.invoiceStatusFilter) invoiceSelect.value = state.invoiceStatusFilter;
-    if (billingSelect && billingSelect.value !== state.invoiceStatusFilter) billingSelect.value = state.invoiceStatusFilter;
-
-    renderInvoicesTable();
-    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', true);
-}
-    const selectedFilter = String(state.invoiceStatusFilter || 'all').toLowerCase();
-    const draftInvoices = state.invoices.filter(inv => {
+    const filtered = state.invoices.filter(inv => {
         const status = String(inv?.status || '').trim().toLowerCase();
-        if (selectedFilter === 'paid') return status === 'paid';
-        if (selectedFilter === 'draft') return status === 'draft';
-        return status === 'draft' || status === 'paid';
+        return status === 'draft';
     });
 
-    draftInvoices.forEach(inv => {
+    filtered.forEach(inv => {
         const amount = Number(inv.total ?? inv.amount ?? 0);
         const status = inv.status || 'Pending';
         const paymentMode = (inv.payment_mode || 'cash').toUpperCase();
@@ -2499,11 +2637,16 @@ function setInvoiceStatusFilter(value) {
         if (!invoiceLabel) {
             invoiceLabel = `INV-${String(inv.id || 'NA').split('-')[0].toUpperCase()}`;
         }
+
+        const invDate = inv?.created_at ? new Date(inv.created_at) : null;
+        const invDateText = invDate ? invDate.toLocaleDateString('en-IN') : '-';
+
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="font-medium">#${invoiceLabel}</td>
             <td>${inv.student_name || '-'}</td>
             <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
+            <td>${invDateText}</td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
             <td><span class="badge ${statusCls}">${status}</span></td>
@@ -2523,10 +2666,9 @@ function setInvoiceStatusFilter(value) {
         tbody.appendChild(tr);
     });
 
-    if (!draftInvoices.length) {
+    if (!filtered.length) {
         const tr = document.createElement('tr');
-        const emptyLabel = selectedFilter === 'all' ? 'paid or draft invoices' : `${selectedFilter} invoices`;
-        tr.innerHTML = `<td colspan="8" class="text-center text-muted">No ${emptyLabel} found.</td>`;
+        tr.innerHTML = `<td colspan="8" class="text-center text-muted">No invoices found.</td>`;
         tbody.appendChild(tr);
     }
 }
@@ -2605,19 +2747,41 @@ function renderDraftBillsWithPendingItems() {
     const container = document.getElementById('draft-bills-container');
     if (!container) return;
     
-    const draftBillsWithPending = state.invoices.filter(inv =>
-        String(inv?.status || '').toLowerCase() === 'draft' && 
-        inv?.has_pending_items === true
-    );
-
     container.innerHTML = '';
 
-    if (!draftBillsWithPending.length) {
-        container.innerHTML = '<div class="empty-state"><i class="ph ph-inbox"></i><p>No draft bills with pending items.</p></div>';
+    const invoices = Array.isArray(state.invoices) ? state.invoices : [];
+    if (!invoices.length) {
+        container.innerHTML = '<div class="empty-state"><i class="ph ph-inbox"></i><p>No draft bills found.</p></div>';
         return;
     }
 
-    draftBillsWithPending.forEach(inv => {
+    container.innerHTML = '<div class="text-muted p-3">Loading pending bills...</div>';
+
+    Promise.all(invoices.map(inv => {
+        return fetch(`${API_BASE}/invoices/${inv.id}/details`)
+            .then(res => res.json())
+            .then(data => ({
+                invoice: inv,
+                items: Array.isArray(data?.items) ? data.items : [],
+            }))
+            .catch(() => ({
+                invoice: inv,
+                items: Array.isArray(inv.items) ? inv.items : getCachedInvoiceItems(inv.id),
+            }));
+    })).then(results => {
+        const draftBillsWithPending = results.filter(({ invoice, items }) => {
+            const isDraft = String(invoice?.status || '').trim().toLowerCase() === 'draft';
+            return isDraft && invoiceHasPendingItems({ items });
+        });
+
+        container.innerHTML = '';
+
+        if (!draftBillsWithPending.length) {
+            container.innerHTML = '<div class="empty-state"><i class="ph ph-inbox"></i><p>No draft bills found.</p></div>';
+            return;
+        }
+
+        draftBillsWithPending.forEach(({ invoice: inv, items: resolvedItems }) => {
         const invoiceCard = document.createElement('div');
         invoiceCard.className = 'card mb-3';
         invoiceCard.style.borderLeft = '4px solid #ff9800';
@@ -2638,7 +2802,7 @@ function renderDraftBillsWithPendingItems() {
                     </div>
                     <div style="text-align: right;">
                         <p style="margin: 0; font-size: 1.1em; color: #ff6f00; font-weight: bold;">₹${amount.toFixed(2)}</p>
-                        <p style="margin: 4px 0 0 0; font-size: 0.85em;"><span class="badge badge-warning">PENDING</span></p>
+                        <p style="margin: 4px 0 0 0; font-size: 0.85em;"><span class="badge badge-warning">DRAFT</span></p>
                     </div>
                 </div>
             </div>
@@ -2660,53 +2824,65 @@ function renderDraftBillsWithPendingItems() {
 
         container.appendChild(invoiceCard);
 
-        // Fetch invoice items
+        const cachedItems = Array.isArray(resolvedItems) && resolvedItems.length ? resolvedItems : [];
+        const renderInvoiceItems = (items) => {
+            const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
+            if (!itemsContainer) return;
+
+            if (!items.length) {
+                itemsContainer.innerHTML = '<p class="text-muted">No items in this bill.</p>';
+                return;
+            }
+
+            const itemsHtml = items.map(item => {
+                const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(item, Number(item?.quantity || 0));
+                const pendingDisplay = String(qtyPending);
+
+                return `
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
+                        <div>
+                            <strong>${item.item_name || item.dress || 'Item'}</strong>
+                            <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
+                                   ${pendingDisplay} | ${quantity}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
+                            </p>
+                        </div>
+                        <div>
+                            ${isPending ? `
+                                <span style="color: #ff9800; font-weight: bold; margin-right: 8px;">PENDING</span>
+                                <button class="btn btn-sm btn-warning" onclick="markInvoiceItemReady('${inv.id}', '${(item.item_name || item.dress || '').replace(/'/g, "&apos;")}')" style="white-space: nowrap;">
+                                    <i class="ph ph-check"></i> Mark Ready
+                                </button>
+                            ` : `
+                                <span style="color: #4CAF50; font-weight: bold;">✓ READY</span>
+                            `}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            itemsContainer.innerHTML = itemsHtml;
+        };
+
+        if (cachedItems.length) {
+            renderInvoiceItems(cachedItems);
+        }
+
         fetch(`${API_BASE}/invoices/${inv.id}/details`)
             .then(res => res.json())
             .then(data => {
-                const items = Array.isArray(data?.items) ? data.items : [];
-                const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
-                if (!itemsContainer) return;
-
-                if (!items.length) {
-                    itemsContainer.innerHTML = '<p class="text-muted">No items in this bill.</p>';
-                    return;
-                }
-
-                const itemsHtml = items.map(item => {
-                    const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(item);
-
-                    const pendingDisplay = String(qtyPending);
-
-                    return `
-                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
-                            <div>
-                                <strong>${item.item_name || item.dress || 'Item'}</strong>
-                                <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
-                                       ${pendingDisplay} | ${quantity}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
-                                </p>
-                            </div>
-                            <div>
-                                ${isPending ? `
-                                    <span style="color: #ff9800; font-weight: bold; margin-right: 8px;">PENDING</span>
-                                    <button class="btn btn-sm btn-warning" onclick="markInvoiceItemReady('${inv.id}', '${(item.item_name || item.dress || '').replace(/'/g, "&apos;")}')" style="white-space: nowrap;">
-                                        <i class="ph ph-check"></i> Mark Ready
-                                    </button>
-                                ` : `
-                                    <span style="color: #4CAF50; font-weight: bold;">✓ READY</span>
-                                `}
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-
-                itemsContainer.innerHTML = itemsHtml;
+                const fetchedItems = Array.isArray(data?.items) ? data.items : [];
+                const items = fetchedItems.length ? fetchedItems : cachedItems;
+                if (items.length) cacheInvoiceItems(inv.id, items);
+                renderInvoiceItems(items);
             })
             .catch(err => {
                 console.error('Failed to load invoice items:', err);
-                const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
-                if (itemsContainer) itemsContainer.innerHTML = '<p class="text-danger">Failed to load items.</p>';
+                if (!cachedItems.length) {
+                    const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
+                    if (itemsContainer) itemsContainer.innerHTML = '<p class="text-danger">Failed to load items.</p>';
+                }
             });
+        });
     });
 }
 
@@ -3492,9 +3668,8 @@ function persistInvoice(status, paymentMode, utrNo) {
         };
     }).filter(Boolean);
 
-    // If any items are pending, always set status to "Draft"
     const hasPendingItems = invoiceItems.some(item => item.is_pending);
-    const finalStatus = hasPendingItems ? 'Draft' : status;
+    const finalStatus = String(status || 'Draft');
 
     const payload = {
         student_id: state.activeBillingStudent.id,
@@ -3515,12 +3690,15 @@ function persistInvoice(status, paymentMode, utrNo) {
         .then(({ statusCode, data }) => {
             if (statusCode >= 200 && statusCode < 300) {
                 const inserted = Array.isArray(data?.data) && data.data.length ? data.data[0] : null;
+                const createdItems = Array.isArray(data?.invoice?.items) ? data.invoice.items : [];
+                    console.log('[debug] persistInvoice: created invoice id=', inserted?.id, 'createdItemsLen=', createdItems.length);
                 if (inserted) {
                     const exists = state.invoices.some(inv => String(inv.id || '') === String(inserted.id || ''));
-                    if (!exists) state.invoices.unshift(inserted);
+                    if (!exists) state.invoices.unshift({ ...inserted, items: createdItems });
+                    cacheInvoiceItems(inserted.id, createdItems);
                 }
 
-                const lines = Array.isArray(data?.invoice?.items) ? data.invoice.items : [];
+                const lines = createdItems;
                 lines.forEach(line => {
                     const key = normalizeItemKey(line.dress || '');
                     const item = state.posItems.find(p => normalizeItemKey(p.name) === key);
@@ -3538,7 +3716,7 @@ function persistInvoice(status, paymentMode, utrNo) {
                     invoiceId: inserted?.id || genId(),
                     invoiceNumber: inserted?.invoice_number,
                     hasPendingItems,
-                    items: Array.isArray(data?.invoice?.items) ? data.invoice.items : [],
+                    items: createdItems,
                 };
             }
 
@@ -3573,11 +3751,7 @@ function saveAsDraft() {
             showToast(result.message || 'Failed to save draft', 'error');
             return;
         }
-        if (result.hasPendingItems) {
-            showToast('Invoice saved as draft with pending items. Complete in Draft Bills section.');
-        } else {
-            showToast('Invoice saved as draft.');
-        }
+        showToast('Invoice saved as draft.');
         updateCartUI();
         showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber, result.items || []);
     });
@@ -3615,14 +3789,10 @@ function generateInvoice() {
             return;
         }
         
-        if (result.hasPendingItems) {
-            showToast('Invoice created with pending items. They will be marked as paid later.');
-        } else {
-            showToast('Invoice generated successfully.');
-        }
+        showToast('Invoice generated successfully.');
         
         updateCartUI();
-        showPaperBill(String(result.invoiceId), result.hasPendingItems ? 'Draft' : 'Paid', paymentMode, utrNo, result.invoiceNumber, result.items || []);
+        showPaperBill(String(result.invoiceId), 'Paid', paymentMode, utrNo, result.invoiceNumber, result.items || []);
         fetchInvoices({ force: true });
         loadStocks();
         isInvoiceSubmitting = false;
@@ -3659,6 +3829,7 @@ function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber, ite
     let subtotal = 0;
     let idx = 1;
     const rowsHtml = [];
+    console.log('[debug] showPaperBill: invoiceId=', invoiceId, 'status=', status, 'itemsLen=', Array.isArray(items)?items.length:0);
     const billItems = Array.isArray(items) && items.length
         ? items
         : Object.keys(state.cart).map(k => {
@@ -4290,6 +4461,19 @@ function renderStocksTable() {
         `;
         table.appendChild(row);
     });
+}
+
+function setInvoiceStatusFilter(value) {
+    const normalized = String(value || 'all').toLowerCase();
+    state.invoiceStatusFilter = ['all', 'paid', 'draft'].includes(normalized) ? normalized : 'all';
+
+    const invoiceSelect = document.getElementById('invoice-status-filter');
+    const billingSelect = document.getElementById('billing-invoice-status-filter');
+    if (invoiceSelect && invoiceSelect.value !== state.invoiceStatusFilter) invoiceSelect.value = state.invoiceStatusFilter;
+    if (billingSelect && billingSelect.value !== state.invoiceStatusFilter) billingSelect.value = state.invoiceStatusFilter;
+
+    renderInvoicesTable();
+    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', true);
 }
 
 document.addEventListener('DOMContentLoaded', initApp);
