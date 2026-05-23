@@ -2592,12 +2592,15 @@ function exportShoeSalesXls() {
     try {
         showToast('Preparing shoe sales export...', 'info');
 
-        const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes', ''];
-        const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes Qty', 'Shoes Size'];
+        const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes', '', 'Total Amount'];
+        const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes Qty', 'Shoes Size', 'Total Amount'];
         const rows = [topHeader, subHeader];
 
         // Sort invoices by date ascending
         const sortedInvoices = [...state.shoeInvoices].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+        let totalQty = 0;
+        let grandTotalAmount = 0;
 
         sortedInvoices.forEach(inv => {
             const invoiceId = inv.invoice_number || '-';
@@ -2612,9 +2615,12 @@ function exportShoeSalesXls() {
 
             const items = Array.isArray(inv.items) ? inv.items : [];
             if (items.length === 0) {
-                rows.push([invoiceId, studentName, studentStd, saleDate, user, 0, '-']);
+                const amount = Number(inv.total || 0);
+                rows.push([invoiceId, studentName, studentStd, saleDate, user, 0, '-', amount]);
+                grandTotalAmount += amount;
             } else {
                 items.forEach(it => {
+                    const itemTotal = Number(it.quantity || 0) * Number(it.unit_price || 0);
                     rows.push([
                         invoiceId,
                         studentName,
@@ -2622,11 +2628,26 @@ function exportShoeSalesXls() {
                         saleDate,
                         user,
                         Number(it.quantity || 0),
-                        String(it.size || '-')
+                        String(it.size || '-'),
+                        itemTotal
                     ]);
+                    totalQty += Number(it.quantity || 0);
+                    grandTotalAmount += itemTotal;
                 });
             }
         });
+
+        // Add TOTAL row at the bottom
+        rows.push([
+            'TOTAL',
+            '',
+            '',
+            '',
+            '',
+            totalQty,
+            '',
+            Number(grandTotalAmount.toFixed(2))
+        ]);
 
         const book = XLSX.utils.book_new();
         const sheet = XLSX.utils.aoa_to_sheet(rows);
@@ -2638,7 +2659,8 @@ function exportShoeSalesXls() {
             { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } }, // Student Standard
             { s: { r: 0, c: 3 }, e: { r: 1, c: 3 } }, // Sale Date
             { s: { r: 0, c: 4 }, e: { r: 1, c: 4 } }, // User
-            { s: { r: 0, c: 5 }, e: { r: 0, c: 6 } }  // Shoes (span over Shoes Qty and Shoes Size)
+            { s: { r: 0, c: 5 }, e: { r: 0, c: 6 } }, // Shoes category header (span Qty & Size)
+            { s: { r: 0, c: 7 }, e: { r: 1, c: 7 } }  // Total Amount
         ];
 
         // Apply premium styling matching other exports
@@ -2651,7 +2673,7 @@ function exportShoeSalesXls() {
         };
 
         for (let r = 0; r <= 1; r++) {
-            for (let c = 0; c <= 6; c++) {
+            for (let c = 0; c <= 7; c++) {
                 const cellRef = XLSX.utils.encode_cell({ r, c });
                 sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
                 if (r === 0) {
@@ -2672,6 +2694,21 @@ function exportShoeSalesXls() {
             }
         }
 
+        // Style the TOTAL row at the bottom
+        const totalRowIdx = rows.length - 1;
+        for (let c = 0; c <= 7; c++) {
+            const cellRef = XLSX.utils.encode_cell({ r: totalRowIdx, c });
+            sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+            sheet[cellRef].s = {
+                font: { bold: true },
+                alignment: { horizontal: c === 0 || c === 6 ? 'center' : (c === 5 || c === 7 ? 'right' : 'left') },
+                border: {
+                    top: { style: 'thin', color: { rgb: 'FF000000' } },
+                    bottom: { style: 'double', color: { rgb: 'FF000000' } }
+                }
+            };
+        }
+
         // Set custom column widths for readability
         sheet['!cols'] = [
             { wch: 18 }, // Invoice ID
@@ -2680,7 +2717,8 @@ function exportShoeSalesXls() {
             { wch: 16 }, // Sale Date
             { wch: 15 }, // User
             { wch: 12 }, // Shoes Qty
-            { wch: 12 }  // Shoes Size
+            { wch: 12 }, // Shoes Size
+            { wch: 15 }  // Total Amount
         ];
 
         XLSX.utils.book_append_sheet(book, sheet, 'Shoes Sales');
