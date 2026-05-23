@@ -2424,6 +2424,8 @@ async function exportArticleSalesBySize() {
     }
 
     try {
+        showToast('Preparing export...', 'info');
+
         // Fetch all invoices from the API
         const invoicesResponse = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
         const invoicesPayload = await invoicesResponse.json();
@@ -2439,113 +2441,103 @@ async function exportArticleSalesBySize() {
             return;
         }
 
-        // Fetch item details for each invoice with student info
+        // Fetch item details for each invoice in parallel
         const itemFetchPromises = [];
-        const studentDataMap = {}; // { studentId: { name, items: [...] }, ... }
-        const allArticles = new Set();
-
         for (const inv of paidInvoices) {
-            const studentId = String(inv?.student_id || '').trim();
-            const studentName = String(inv?.student_name || '-').trim();
-            
             itemFetchPromises.push(
                 fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
                     .then(res => res.json())
-                    .then(data => {
-                        const items = Array.isArray(data?.items) ? data.items : [];
-                        items.forEach(item => {
-                            const itemName = String(item?.item_name || item?.dress || '').trim().toLowerCase();
-                            if (itemName) allArticles.add(itemName);
-                        });
-                        return { studentId, studentName, items };
-                    })
-                    .catch(() => ({ studentId, studentName, items: [] }))
+                    .then(data => Array.isArray(data?.items) ? data.items : [])
+                    .catch(() => [])
             );
         }
 
         const itemResults = await Promise.all(itemFetchPromises);
 
-        // Group items by student
-        itemResults.forEach(result => {
-            const { studentId, studentName, items } = result;
-            if (!studentDataMap[studentId]) {
-                studentDataMap[studentId] = { name: studentName, itemsByArticle: {} };
-            }
+        // Group and aggregate sold quantities by (Item Name, Size)
+        const salesGroup = {}; // { "pant||26": { itemName: "Pant", size: "26", totalQty: 3 }, ... }
+
+        itemResults.forEach(items => {
             items.forEach(item => {
-                const itemName = String(item?.item_name || item?.dress || '').trim().toLowerCase();
-                const qty = Number(item?.quantity || 0);
-                const size = String(item?.size || '-').trim();
-                if (itemName && qty > 0) {
-                    if (!studentDataMap[studentId].itemsByArticle[itemName]) {
-                        studentDataMap[studentId].itemsByArticle[itemName] = { qty: 0, size: '' };
-                    }
-                    studentDataMap[studentId].itemsByArticle[itemName].qty = qty;
-                    studentDataMap[studentId].itemsByArticle[itemName].size = size;
+                const rawName = String(item?.item_name || item?.dress || '').trim();
+                if (!rawName) return;
+                const displayName = formatProductColumnLabel(rawName);
+                const size = String(item?.size || '-').trim() || '-';
+                const qty = Number(item?.quantity || 0) || 0;
+
+                if (qty <= 0) return;
+
+                const groupKey = `${displayName.toLowerCase()}||${size.toLowerCase()}`;
+                if (!salesGroup[groupKey]) {
+                    salesGroup[groupKey] = {
+                        itemName: displayName,
+                        size: size,
+                        totalQty: 0
+                    };
                 }
+                salesGroup[groupKey].totalQty += qty;
             });
         });
 
-        if (!Object.keys(studentDataMap).length) {
+        if (!Object.keys(salesGroup).length) {
             showToast('No article sales found in paid invoices.', 'error');
             return;
         }
 
-        // Sort articles alphabetically
-        const sortedArticles = Array.from(allArticles).sort();
+        // Sort by Item Name alphabetically, then by Size numerically/alphabetically
+        const sortedSales = Object.values(salesGroup).sort((a, b) => {
+            const cmp = a.itemName.localeCompare(b.itemName);
+            if (cmp !== 0) return cmp;
 
-        // Build header row: Student Name, then Article/Qty/Size columns
-        const headerRow = ['Roll No', 'Student Name'];
-        sortedArticles.forEach(article => {
-            const displayName = formatProductColumnLabel(article);
-            headerRow.push(`${displayName} Qty`);
-            headerRow.push(`${displayName} Size`);
+            const aNum = Number(a.size);
+            const bNum = Number(b.size);
+            if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
+                return aNum - bNum;
+            }
+            return a.size.localeCompare(b.size);
         });
 
-        const rows = [headerRow];
-        let rollNo = 1;
-
-        // Build data rows
-        Object.keys(studentDataMap)
-            .sort()
-            .forEach(studentId => {
-                const studentData = studentDataMap[studentId];
-                const row = [Number(rollNo), studentData.name];
-
-                sortedArticles.forEach(article => {
-                    const itemData = studentData.itemsByArticle[article];
-                    if (itemData) {
-                        row.push(Number(itemData.qty));
-                        row.push(String(itemData.size));
-                    } else {
-                        row.push(0);
-                        row.push('-');
-                    }
-                });
-
-                rows.push(row);
-                rollNo++;
-            });
+        // Build sheet rows
+        const rows = [['Item Name', 'Item Size', 'Total number of Sold Items']];
+        sortedSales.forEach(sale => {
+            rows.push([
+                sale.itemName,
+                sale.size,
+                Number(sale.totalQty)
+            ]);
+        });
 
         const sheet = XLSX.utils.aoa_to_sheet(rows);
-        
-        // Format header row with blue background
+
+        // Format header row with dark blue background and white bold text
         const headerRange = XLSX.utils.decode_range(sheet['!ref']);
         for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
             const cellRef = XLSX.utils.encode_cell({ r: 0, c: col });
             if (sheet[cellRef]) {
-                sheet[cellRef].s = { alignment: { horizontal: 'center', vertical: 'center' }, font: { bold: true, color: { rgb: 'FFFFFFFF' } }, fill: { fgColor: { rgb: 'FF4472C4' } } };
+                sheet[cellRef].s = { 
+                    alignment: { horizontal: 'center', vertical: 'center' }, 
+                    font: { bold: true, color: { rgb: 'FFFFFFFF' } }, 
+                    fill: { fgColor: { rgb: '1F4E79' } }
+                };
             }
         }
 
+        // Set columns width
+        sheet['!cols'] = [
+            { wch: 25 }, // Item Name
+            { wch: 15 }, // Item Size
+            { wch: 25 }  // Total number of Sold Items
+        ];
+
         const book = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(book, sheet, 'Student Uniform Sales');
+        XLSX.utils.book_append_sheet(book, sheet, 'Articles Sold by Size');
 
         const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
         const dateText = new Date().toISOString().slice(0, 10);
-        const fileName = `${schoolName}_student_uniform_sales_${dateText}.xlsx`;
+        const fileName = `${schoolName}_articles_sold_by_size_${dateText}.xlsx`;
 
         XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
-        showToast('Student uniform sales XLS exported successfully.');
+        showToast('Articles sold by size XLS exported successfully.');
     } catch (err) {
         console.error('exportArticleSalesBySize error', err);
         showToast('Error exporting article sales by size report', 'error');
