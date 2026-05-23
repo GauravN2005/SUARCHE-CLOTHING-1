@@ -2573,6 +2573,130 @@ async function exportArticleSalesBySize() {
     }
 }
 
+function exportShoeSalesXls() {
+    if (typeof XLSX === 'undefined') {
+        showToast('XLS export library not loaded.', 'error');
+        return;
+    }
+
+    if (!state.activeSchool?.id) {
+        showToast('Select a school first.', 'error');
+        return;
+    }
+
+    if (!state.shoeInvoices || state.shoeInvoices.length === 0) {
+        showToast('No shoe invoices found to export.', 'error');
+        return;
+    }
+
+    try {
+        showToast('Preparing shoe sales export...', 'info');
+
+        const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes', ''];
+        const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User', 'Shoes Qty', 'Shoes Size'];
+        const rows = [topHeader, subHeader];
+
+        // Sort invoices by date ascending
+        const sortedInvoices = [...state.shoeInvoices].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+        sortedInvoices.forEach(inv => {
+            const invoiceId = inv.invoice_number || '-';
+            const studentName = inv.student_name || '-';
+            const studentStd = inv.std || '-';
+            const saleDate = new Date(inv.created_at).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric'
+            });
+            const user = inv.created_by || '-';
+
+            const items = Array.isArray(inv.items) ? inv.items : [];
+            if (items.length === 0) {
+                rows.push([invoiceId, studentName, studentStd, saleDate, user, 0, '-']);
+            } else {
+                items.forEach(it => {
+                    rows.push([
+                        invoiceId,
+                        studentName,
+                        studentStd,
+                        saleDate,
+                        user,
+                        Number(it.quantity || 0),
+                        String(it.size || '-')
+                    ]);
+                });
+            }
+        });
+
+        const book = XLSX.utils.book_new();
+        const sheet = XLSX.utils.aoa_to_sheet(rows);
+
+        // Define cell merges
+        sheet['!merges'] = [
+            { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } }, // Invoice ID
+            { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } }, // Student Name
+            { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } }, // Student Standard
+            { s: { r: 0, c: 3 }, e: { r: 1, c: 3 } }, // Sale Date
+            { s: { r: 0, c: 4 }, e: { r: 1, c: 4 } }, // User
+            { s: { r: 0, c: 5 }, e: { r: 0, c: 6 } }  // Shoes (span over Shoes Qty and Shoes Size)
+        ];
+
+        // Apply premium styling matching other exports
+        const alignment = { horizontal: 'center', vertical: 'center' };
+        const border = {
+            top: { style: 'thin', color: { rgb: 'FF000000' } },
+            bottom: { style: 'thin', color: { rgb: 'FF000000' } },
+            left: { style: 'thin', color: { rgb: 'FF000000' } },
+            right: { style: 'thin', color: { rgb: 'FF000000' } }
+        };
+
+        for (let r = 0; r <= 1; r++) {
+            for (let c = 0; c <= 6; c++) {
+                const cellRef = XLSX.utils.encode_cell({ r, c });
+                sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                if (r === 0) {
+                    sheet[cellRef].s = {
+                        alignment,
+                        font: { bold: true, color: { rgb: 'FFFFFFFF' } },
+                        fill: { patternType: 'solid', fgColor: { rgb: 'FF1F4E79' } },
+                        border,
+                    };
+                } else {
+                    sheet[cellRef].s = {
+                        alignment,
+                        font: { bold: true, color: { rgb: 'FF000000' } },
+                        fill: { patternType: 'solid', fgColor: { rgb: 'FFB7DDE8' } },
+                        border,
+                    };
+                }
+            }
+        }
+
+        // Set custom column widths for readability
+        sheet['!cols'] = [
+            { wch: 18 }, // Invoice ID
+            { wch: 28 }, // Student Name
+            { wch: 16 }, // Student Standard
+            { wch: 16 }, // Sale Date
+            { wch: 15 }, // User
+            { wch: 12 }, // Shoes Qty
+            { wch: 12 }  // Shoes Size
+        ];
+
+        XLSX.utils.book_append_sheet(book, sheet, 'Shoes Sales');
+
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        const fileName = `${schoolName}_shoes_sales_${dateText}.xlsx`;
+
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
+        showToast('Shoe sales XLS exported successfully.');
+    } catch (err) {
+        console.error('exportShoeSalesXls error', err);
+        showToast('Error exporting shoe sales report', 'error');
+    }
+}
+
 function exportTotalRemainingStocksXls() {
     if (typeof XLSX === 'undefined') {
         showToast('XLS export library not loaded.', 'error');

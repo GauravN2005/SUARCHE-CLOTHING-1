@@ -914,34 +914,23 @@ def create_shoe_invoice():
 
 @schools_bp.route("/stocks/shoes/invoices", methods=["GET"])
 def get_shoe_invoices():
-    """Get all shoe invoices for a school with student info"""
+    """Get all shoe invoices for a school with student info and nested items"""
     try:
         school_id = request.args.get("school_id")
         if not school_id:
             return jsonify({"success": False, "message": "School ID is required"}), 400
 
-        # We fetch invoices first
-        inv_resp = supabase.table("shoe_invoices").select("*").eq("school_id", school_id).order("created_at", desc=True).execute()
-        invoices = inv_resp.data or []
-
-        if not invoices:
-            return jsonify({"success": True, "invoices": []}), 200
-
-        # Fetch student names in batches or join them
-        student_ids = list({inv["student_id"] for inv in invoices if inv.get("student_id")})
+        res = supabase.table("shoe_invoices")\
+            .select("*, student:students(student_name, std), items:shoe_invoice_items(*)")\
+            .eq("school_id", school_id)\
+            .order("created_at", desc=True)\
+            .execute()
         
-        students_map = {}
-        if student_ids:
-            # Chunk student IDs to prevent URL length issues
-            for i in range(0, len(student_ids), 100):
-                chunk = student_ids[i:i+100]
-                std_resp = supabase.table("students").select("id, student_name, std").in_("id", chunk).execute()
-                for s in (std_resp.data or []):
-                    students_map[s["id"]] = s
-
-        # Combine student info into invoices response
+        invoices = res.data or []
+        
+        # Flatten student info for compatibility with existing UI code
         for inv in invoices:
-            student = students_map.get(inv.get("student_id"), {})
+            student = inv.get("student") or {}
             inv["student_name"] = student.get("student_name", "Unknown Student")
             inv["std"] = student.get("std", "-")
 

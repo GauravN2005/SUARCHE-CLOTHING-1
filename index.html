@@ -997,7 +997,12 @@
                     <!-- Subsection 2: Shoes Invoices -->
                     <div id="shoes-tab-invoices" class="shoes-tab-content hidden">
                         <div class="card">
-                            <h3 class="mb-3">Shoes Billing Registry</h3>
+                            <div class="flex-between mb-4 flex-wrap gap-2">
+                                <h3 class="m-0">Shoes Billing Registry</h3>
+                                <button class="btn btn-primary" onclick="exportShoeSalesXls()">
+                                    <i class="ph ph-file-xls"></i> Export Shoe Sales
+                                </button>
+                            </div>
                             <div class="table-responsive">
                                 <table class="table" id="shoe-invoices-table">
                                     <thead>
