@@ -442,32 +442,33 @@ def get_invoices_by_school(school_id):
         print(f"Get invoices error: {str(e)}")
         return jsonify({"message": f"Server error: {str(e)}"}), 500
         
-def _generate_sequential_invoice_no():
-    """Generates the next sequential invoice number like INV-00001"""
+def _generate_sequential_invoice_no(school_id=None):
+    """Generates the next sequential invoice number like INV-00001 or INV-UNIQUE-00001"""
     try:
-        # Search for invoices that start with the sequential pattern 'INV-0%'
-        # This allows existing timestamped invoices (INV-202...) to be ignored
-        response = supabase.table("invoices").select("invoice_number").ilike("invoice_number", "INV-0%").order("invoice_number", desc=True).limit(1).execute()
+        is_unique_school = (str(school_id).strip() == "b83340e5-e2ba-46e8-ab63-19f343fd3db3")
+        prefix = "INV-UNIQUE-" if is_unique_school else "INV-"
+        pattern = "INV-UNIQUE-%" if is_unique_school else "INV-0%"
+        
+        response = supabase.table("invoices").select("invoice_number").ilike("invoice_number", pattern).order("invoice_number", desc=True).limit(1).execute()
         
         last_no = None
         if response.data and len(response.data) > 0:
             last_no = response.data[0].get("invoice_number")
         
         next_num = 1
-        if last_no and last_no.startswith("INV-"):
+        if last_no and last_no.startswith(prefix):
             try:
-                # Extract numeric part (e.g., '00001' from 'INV-00001')
-                numeric_part = last_no.replace("INV-", "").strip()
+                numeric_part = last_no.replace(prefix, "").strip()
                 next_num = int(numeric_part) + 1
             except Exception:
                 next_num = 1
         
-        # Format with leading zeros (e.g., INV-00001)
-        return f"INV-{next_num:05d}"
+        return f"{prefix}{next_num:05d}"
     except Exception as e:
         print(f"Error generating sequence: {str(e)}")
         # Fallback to timestamp if something breaks to prevent duplicate errors
-        return f"INV-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        fallback_prefix = "INV-UNIQUE-" if (school_id and str(school_id).strip() == "b83340e5-e2ba-46e8-ab63-19f343fd3db3") else "INV-"
+        return f"{fallback_prefix}{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
 @invoices_bp.route("/invoices", methods=["POST"])
 def create_invoice():
@@ -526,7 +527,7 @@ def create_invoice():
                 print(f"Stock prefetch error: {str(e)}")
                 traceback.print_exc()
 
-        invoice_number = _generate_sequential_invoice_no()
+        invoice_number = _generate_sequential_invoice_no(school_id)
         utr_no = str(data.get("utr_no") or "").strip() or None
         created_by_user_id = str(data.get("created_by_user_id") or data.get("user_id") or "").strip() or None
 
