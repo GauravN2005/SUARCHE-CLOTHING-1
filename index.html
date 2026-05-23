@@ -130,9 +130,9 @@
                         <input type="password" id="login-password" placeholder="Enter password" required
                             style="padding-right: 3rem;">
                         <button type="button" id="login-password-toggle" class="password-toggle-btn"
-                            onclick="(function(btn){var p=document.getElementById('login-password');if(!p){return;}var show=p.type==='password';p.type=show?'text':'password';var i=btn.querySelector('i');if(i){i.className='ph '+(show?'ph-eye-slash':'ph-eye');}btn.setAttribute('aria-label',show?'Hide password':'Show password');})(this); return false;"
+                            onclick="togglePasswordVisibility('login-password', this)"
                             style="position: absolute; right: 0.75rem; top: 50%; transform: translateY(-50%); border: none; background: transparent; cursor: pointer;"
-                            data-target-input="login-password" aria-label="Show password">
+                            aria-label="Show password">
                             <i class="ph ph-eye"></i>
                         </button>
                     </div>

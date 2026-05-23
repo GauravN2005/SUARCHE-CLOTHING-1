@@ -4659,11 +4659,6 @@ function initApp() {
     if (invoiceFilter) invoiceFilter.value = state.invoiceStatusFilter;
     if (billingInvoiceFilter) billingInvoiceFilter.value = state.invoiceStatusFilter;
 
-    const loginPasswordToggle = document.getElementById('login-password-toggle');
-    loginPasswordToggle?.addEventListener('click', () => {
-        const inputId = loginPasswordToggle.getAttribute('data-target-input') || 'login-password';
-        togglePasswordVisibility(inputId, loginPasswordToggle);
-    });
 
     document.getElementById('school-excel-file')?.addEventListener('change', (e) => {
         const file = e.target.files?.[0];
