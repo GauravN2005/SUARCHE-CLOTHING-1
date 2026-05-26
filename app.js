@@ -3441,6 +3441,26 @@ function openAddStudentModal() {
     const form = document.getElementById('add-student-form');
     if (form) form.reset();
 
+    // Dynamically populate the House dropdown based on active school
+    const houseSelect = document.getElementById('add-student-house');
+    if (houseSelect) {
+        houseSelect.innerHTML = '<option value="">Select House</option>';
+        
+        let houses = [];
+        if (state.activeSchool?.id === 'b83340e5-e2ba-46e8-ab63-19f343fd3db3') {
+            houses = ['Igneous - R', 'Emerald - G', 'Ventus - Y', 'Aqua - B'];
+        } else {
+            houses = ['Cosmos', 'Oasis', 'Zenith', 'Platinum'];
+        }
+        
+        houses.forEach(h => {
+            const opt = document.createElement('option');
+            opt.value = h;
+            opt.textContent = h;
+            houseSelect.appendChild(opt);
+        });
+    }
+
     setAddStudentPaymentMode('cash');
     studentCart = {};
     renderStudentPOSItems('');
@@ -4792,38 +4812,87 @@ function renderStocksTable() {
 
     emptyMsg.classList.add('hidden');
 
-    // Group by standard + item + gender to keep gender visible in the summary.
+    // Group strictly by item + size
     const grouped = new Map();
     (state.stocks || []).forEach((stock) => {
-        const standard = String(stock.standard ?? '-').trim() || '-';
         const item = String(stock.item ?? '-').trim() || '-';
-        const gender = String(stock.gender ?? '-').trim() || '-';
-        const key = `${standard}__${item}__${gender}`;
+        const size = String(stock.size ?? '-').trim() || '-';
+        const key = `${item.toLowerCase()}__${size.toLowerCase()}`;
         const qty = Number(stock.stock ?? 0) || 0;
+        const gender = String(stock.gender ?? '').trim().toLowerCase();
+        const standard = String(stock.standard ?? '').trim();
 
         if (!grouped.has(key)) {
-            grouped.set(key, { standard, item, gender, stock: 0 });
+            grouped.set(key, { 
+                item, 
+                size, 
+                isUnisexNewSchool: !standard, 
+                boyStock: 0, 
+                girlStock: 0, 
+                totalStock: 0,
+                stocksList: []
+            });
         }
 
-        grouped.get(key).stock += qty;
+        const entry = Math.max ? grouped.get(key) : null || grouped.get(key);
+        if (gender === 'boy') {
+            entry.boyStock = qty;
+        } else if (gender === 'girl') {
+            entry.girlStock = qty;
+        }
+        entry.totalStock += qty;
+        entry.stocksList.push(qty);
     });
 
-    const rows = Array.from(grouped.values())
-        .sort((a, b) => {
-            const stdA = parseInt(a.standard, 10);
-            const stdB = parseInt(b.standard, 10);
-            if (!Number.isNaN(stdA) && !Number.isNaN(stdB) && stdA !== stdB) return stdA - stdB;
-            const itemCmp = a.item.localeCompare(b.item);
-            if (itemCmp !== 0) return itemCmp;
-            return a.gender.localeCompare(b.gender);
-        });
+    const isNewSchool = state.activeSchool?.id === 'b83340e5-e2ba-46e8-ab63-19f343fd3db3';
+
+    const rows = Array.from(grouped.values()).map(entry => {
+        let stockVal = 0;
+        if (isNewSchool) {
+            // For the new school, the stock is shared by size across all standards and genders.
+            // Take the maximum of all recorded stock values (which are synchronized to the same stock count)
+            stockVal = entry.stocksList.length > 0 ? Math.max(...entry.stocksList) : 0;
+        } else if (entry.isUnisexNewSchool) {
+            // For unisex items with empty standard, the stock was duplicated for boy and girl.
+            // Take Math.min to avoid double counting, falling back to whichever is non-zero if one is 0.
+            if (entry.boyStock > 0 && entry.girlStock > 0) {
+                stockVal = Math.min(entry.boyStock, entry.girlStock);
+            } else {
+                stockVal = Math.max(entry.boyStock, entry.girlStock);
+            }
+        } else {
+            // For regular schools, sum the stocks of separate gendered records
+            stockVal = entry.totalStock;
+        }
+        return {
+            item: entry.item,
+            size: entry.size,
+            stock: stockVal
+        };
+    });
+
+    // Sort by Item alphabetically, then by Size numerically/alphabetically
+    rows.sort((a, b) => {
+        const itemCmp = a.item.localeCompare(b.item);
+        if (itemCmp !== 0) return itemCmp;
+        
+        const parseSize = (s) => {
+            const val = parseInt(s, 10);
+            return Number.isNaN(val) ? s : val;
+        };
+        const sizeA = parseSize(a.size);
+        const sizeB = parseSize(b.size);
+        if (typeof sizeA === 'number' && typeof sizeB === 'number') {
+            return sizeA - sizeB;
+        }
+        return String(a.size).localeCompare(String(b.size));
+    });
 
     rows.forEach((stock) => {
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td>${stock.standard || '-'}</td>
             <td>${stock.item || '-'}</td>
-            <td>${stock.gender || '-'}</td>
+            <td>${stock.size || '-'}</td>
             <td>
                 <span class="badge ${stock.stock > 10 ? 'badge-success' : stock.stock > 0 ? 'badge-warning' : 'badge-danger'}">
                     ${stock.stock ?? 0}
@@ -4831,6 +4900,34 @@ function renderStocksTable() {
             </td>
         `;
         table.appendChild(row);
+    });
+}
+
+function deleteSchoolStock() {
+    if (!state.activeSchool?.id) {
+        showToast('Please select a school first.', 'error');
+        return;
+    }
+
+    if (!confirm(`Are you sure you want to delete the entire stock for ${state.activeSchool.name}? This action cannot be undone.`)) {
+        return;
+    }
+
+    fetch(`${API_BASE}/stocks/school/${encodeURIComponent(state.activeSchool.id)}`, {
+        method: 'DELETE'
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            showToast('All stock for this school deleted successfully.', 'success');
+            loadStocks();
+        } else {
+            showToast(data.message || 'Failed to delete stock', 'error');
+        }
+    })
+    .catch(err => {
+        console.error('deleteSchoolStock error', err);
+        showToast('Connection error while deleting stock', 'error');
     });
 }
 

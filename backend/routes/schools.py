@@ -225,24 +225,99 @@ def _build_catalog_rows(price_rows, school_id):
 
 def _build_stock_rows(price_rows, school_id):
     stock_rows = []
-    for row in price_rows:
-        standard = str(_get_row_value(row, ["Standard", "standard", "Std", "Class", "Grade"]) or "").strip()
-        item = str(_get_row_value(row, ["Item", "item", "Article", "Articles", "Product"]) or "").strip()
-        gender = str(_get_row_value(row, ["Gender", "gender", "Sex"]) or "").strip()
-        size = str(_get_row_value(row, ["size", "Size", "SIZE"]) or "").strip()
-        price = _to_float(_get_row_value(row, ["Price", "price", "Rate", "Amount"]), 0.0)
-        stock = _to_int(
-            _get_row_value(row, ["Stock", "stock", "Stocks", "stocks", "Qty", "qty", "Quantity", "quantity", "Opening Stock", "Opening_Stock"]),
-            0,
-        )
+    
+    # Pre-fetch standard price configurations strictly from uniform_prices_each_school scoped by school_id
+    staging_by_item_size = {}
+    try:
+        staging_res = supabase.table("uniform_prices_each_school").select("*").eq("school_id", school_id).execute()
+        staging_data = staging_res.data or []
+        for r in staging_data:
+            item_norm = " ".join(str(r.get("Item") or r.get("item") or "").strip().lower().split())
+            
+            raw_size = r.get("size") or r.get("Size")
+            if raw_size is None or str(raw_size).strip().lower() in ["none", "null", "nan", ""]:
+                size_norm = ""
+            else:
+                size_norm = " ".join(str(raw_size).strip().lower().split())
+                
+            key = (item_norm, size_norm)
+            if key not in staging_by_item_size:
+                staging_by_item_size[key] = []
+            staging_by_item_size[key].append(r)
+    except Exception as e:
+        print(f"[SCHOOLS] Error pre-fetching from uniform_prices_each_school: {e}")
 
+    for row in price_rows:
+        item = str(_get_row_value(row, ["Item", "item", "Article", "Articles", "Product"]) or "").strip()
         if not item:
             continue
-
+            
+        size = str(_get_row_value(row, ["size", "Size", "SIZE"]) or "").strip()
+        stock = _to_int(
+            _get_row_value(row, [
+                "Available Stock", "Available_Stock", "available stock", "available_stock", "availablestock", "AvailableStock",
+                "Stock", "stock", "Stocks", "stocks", "Qty", "qty", "Quantity", "quantity", "Opening Stock", "Opening_Stock"
+            ]),
+            0,
+        )
+        
+        # Normalize item and size
+        item_norm = " ".join(item.strip().lower().split())
+        if size is None or str(size).strip().lower() in ["none", "null", "nan", ""]:
+            size_norm = ""
+        else:
+            size_norm = " ".join(str(size).strip().lower().split())
+            
+        key = (item_norm, size_norm)
+        matches = staging_by_item_size.get(key)
+        
+        if matches:
+            # Generate a row for each match, updating the stock
+            for m in matches:
+                std = str(m.get("Standard") or "").strip()
+                gnd = str(m.get("Gender") or "").strip().lower()
+                prc = _to_float(m.get("Price"), 0.0)
+                
+                if gnd not in ["boy", "girl"]:
+                    # For unisex/unsized items, store duplicate records for boy and girl
+                    stock_rows.append({
+                        "school_id": school_id,
+                        "standard": std,
+                        "item": item,
+                        "gender": "boy",
+                        "size": size,
+                        "price": prc,
+                        "stock": stock,
+                    })
+                    stock_rows.append({
+                        "school_id": school_id,
+                        "standard": std,
+                        "item": item,
+                        "gender": "girl",
+                        "size": size,
+                        "price": prc,
+                        "stock": stock,
+                    })
+                else:
+                    stock_rows.append({
+                        "school_id": school_id,
+                        "standard": std,
+                        "item": item,
+                        "gender": gnd,
+                        "size": size,
+                        "price": prc,
+                        "stock": stock,
+                    })
+            continue
+        
+        # Fallback/standard behavior (for 6-column sheet or if no matches found)
+        standard = str(_get_row_value(row, ["Standard", "standard", "Class", "class"]) or "").strip()
+        gender = str(_get_row_value(row, ["Gender", "gender", "Sex", "sex"]) or "").strip()
+        price = _to_float(_get_row_value(row, ["Price", "price", "Rate", "rate"]), 0.0)
+        
         normalized_gender = gender.strip().lower()
         if normalized_gender not in ["boy", "girl"]:
             # For unisex/unsized items, store duplicate records for boy and girl
-            # to prevent PostgreSQL database trigger exceptions during invoice creation.
             stock_rows.append({
                 "school_id": school_id,
                 "standard": standard,
@@ -271,7 +346,7 @@ def _build_stock_rows(price_rows, school_id):
                 "price": price,
                 "stock": stock,
             })
-
+            
     return stock_rows
 
 
@@ -806,9 +881,11 @@ def upload_shoe_stocks():
         print(f"Upload shoe stocks error: {str(e)}")
         return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
 
-@schools_bp.route("/stocks/shoes/delete/<item_id>", methods=["DELETE"])
+@schools_bp.route("/stocks/shoes/delete/<item_id>", methods=["DELETE", "OPTIONS"])
 def delete_shoe_stock(item_id):
     """Delete a specific shoe stock record"""
+    if request.method == "OPTIONS":
+        return jsonify({"success": True}), 200
     try:
         supabase.table("shoe_stocks").delete().eq("id", item_id).execute()
         return jsonify({"success": True, "message": "Shoe stock record deleted successfully"}), 200
@@ -965,4 +1042,24 @@ def get_shoe_invoice_details(invoice_id):
         }), 200
     except Exception as e:
         print(f"Get shoe invoice details error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+
+
+@schools_bp.route("/stocks/school/<school_id>", methods=["DELETE", "OPTIONS"])
+def delete_school_stock(school_id):
+    """Delete all stocks for a specific school"""
+    if request.method == "OPTIONS":
+        return jsonify({"success": True}), 200
+    try:
+        if not school_id:
+            return jsonify({"success": False, "message": "school_id is required"}), 400
+            
+        stock_table = _resolve_stock_table()
+        if not stock_table:
+            return jsonify({"success": False, "message": "No stock table found"}), 500
+            
+        supabase.table(stock_table).delete().eq("school_id", school_id).execute()
+        return jsonify({"success": True, "message": "All stock records for the school deleted successfully"}), 200
+    except Exception as e:
+        print(f"Delete school stock error: {str(e)}")
         return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500

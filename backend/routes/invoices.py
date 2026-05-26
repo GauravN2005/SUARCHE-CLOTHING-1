@@ -99,6 +99,50 @@ def _resolve_stock_table():
     return None
 
 
+def _update_stock_value(stock_table, stock_id, target_stock):
+    # 1. Update the primary stock row
+    supabase.table(stock_table).update({"stock": target_stock}).eq("id", stock_id).execute()
+    
+    # 2. Sync unisex duplicates (where standard is empty/null) across boy and girl genders,
+    # and sync all standards and genders for the size-shared new school.
+    try:
+        resp = supabase.table(stock_table).select("*").eq("id", stock_id).limit(1).execute()
+        if resp.data:
+            row = resp.data[0]
+            standard = row.get("standard") or row.get("Standard") or ""
+            school_id = row.get("school_id")
+            item_name = row.get("item") or row.get("Item") or ""
+            size_val = row.get("size") or row.get("Size") or ""
+            
+            if school_id and item_name:
+                if school_id == "b83340e5-e2ba-46e8-ab63-19f343fd3db3":
+                    # Sync across ALL standards and genders for this school (since stock is shared by size)
+                    if size_val is None or str(size_val).strip().lower() in ["none", "null", "nan", ""]:
+                        supabase.table(stock_table).update({"stock": target_stock})\
+                            .eq("school_id", school_id)\
+                            .ilike("item", item_name)\
+                            .or_("size.eq.,size.is.null,size.ilike.none")\
+                            .execute()
+                    else:
+                        supabase.table(stock_table).update({"stock": target_stock})\
+                            .eq("school_id", school_id)\
+                            .ilike("item", item_name)\
+                            .eq("size", size_val)\
+                            .execute()
+                else:
+                    # Legacy fallback logic for other schools: only sync unisex duplicates
+                    if not str(standard).strip():
+                        if size_val:
+                            supabase.table(stock_table).update({"stock": target_stock})\
+                                .eq("school_id", school_id)\
+                                .ilike("item", item_name)\
+                                .eq("size", size_val)\
+                                .or_("standard.eq.,standard.is.null")\
+                                .execute()
+    except Exception as e:
+        print(f"[INVOICES] Error syncing unisex stock for stock_id {stock_id}: {e}")
+
+
 def _normalize_token(value):
     return str(value or "").strip().lower()
 
@@ -762,7 +806,7 @@ def create_invoice():
 
                         current_stock = int(current_stock_resp.data[0].get("stock") or 0)
                         if current_stock != target_stock:
-                            supabase.table(stock_table).update({"stock": target_stock}).eq("id", stock_id).execute()
+                            _update_stock_value(stock_table, stock_id, target_stock)
                 except Exception as e:
                     print(f"Stock decrement reconcile error: {str(e)}")
                     traceback.print_exc()
@@ -1080,7 +1124,7 @@ def delete_invoice(invoice_id):
 
                     current_stock = int(current_stock_resp.data[0].get("stock") or 0)
                     if current_stock != target_stock:
-                        supabase.table(stock_table).update({"stock": target_stock}).eq("id", stock_id).execute()
+                        _update_stock_value(stock_table, stock_id, target_stock)
             except Exception as e:
                 print(f"Stock reconcile on invoice delete failed: {str(e)}")
                 traceback.print_exc()
@@ -1160,7 +1204,7 @@ def return_item(invoice_id, item_id):
                     current_stock = int(current_stock_resp.data[0].get("stock") or 0)
                     # Force stock to expected post-return value to avoid drift/double updates.
                     if current_stock != target_stock:
-                        supabase.table(stock_table).update({"stock": target_stock}).eq("id", matched_stock_id).execute()
+                        _update_stock_value(stock_table, matched_stock_id, target_stock)
             except Exception as e:
                 print(f"Stock increment reconcile error: {str(e)}")
                 traceback.print_exc()

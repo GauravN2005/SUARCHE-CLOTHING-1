@@ -845,6 +845,11 @@
                                 <i class="ph ph-arrow-left"></i> Back to Dashboard
                             </button>
                         </div>
+                        <div>
+                            <button class="btn btn-danger" onclick="deleteSchoolStock()">
+                                <i class="ph ph-trash"></i> Delete All Stock
+                            </button>
+                        </div>
                     </div>
 
                     <!-- Upload Panel -->
@@ -866,7 +871,7 @@
                         <div id="stock-file-display" class="hidden mt-2">
                             <span class="badge badge-success" id="stock-file-name"></span>
                         </div>
-                        <p class="text-muted text-xs mt-2 mb-0">Required columns: Standard, Item, Gender, Size, Price, Stock</p>
+                        <p class="text-muted text-xs mt-2 mb-0">Required columns: Item, Size, Available Stock (or Standard, Item, Gender, Size, Price, Stock)</p>
                     </div>
 
                     <!-- Export Options (Centered) -->
@@ -885,10 +890,9 @@
                         <table class="table" id="stocks-table">
                             <thead>
                                 <tr>
-                                    <th>Standard</th>
-                                    <th>Items</th>
-                                    <th>Gender</th>
-                                    <th>Stocks</th>
+                                    <th>Item</th>
+                                    <th>Size</th>
+                                    <th>Available Stock</th>
                                 </tr>
                             </thead>
                             <tbody>
