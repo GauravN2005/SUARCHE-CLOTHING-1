@@ -111,6 +111,8 @@ const ITEM_IMAGE_MAP = {
     'rubber band': 'img/hair band.png',
     'hair belt': 'img/hair belt.png',
     'pt socks': 'img/socks.png',
+    'school uniform': 'img/School_Uniform.png',
+    'school_uniform': 'img/School_Uniform.png',
 };
 
 // Preferred display order for POS item grid
@@ -247,6 +249,25 @@ function getDisplayItemName(item) {
 
 function shouldShowItemForGender(item, genderToken) {
     if (!item) return false;
+    
+    // Nursery, LKG, UKG article visibility filter (only show School Uniform, PT Suit, PT Socks, Socks, Hair Band, and Hair Belt)
+    const activeStdRaw = String(state.activeBillingStudent?.std || getSelectedStudentStandard() || '').trim().toLowerCase();
+    const isPreschool = activeStdRaw === 'nursery' || activeStdRaw === 'lkg' || activeStdRaw === 'ukg';
+    if (isPreschool) {
+        const itemNorm = normalizeItemKey(item.name || item.item_name || '');
+        const allowedPreschoolItems = [
+            'schooluniform',
+            'ptsuit',
+            'ptsocks',
+            'socks',
+            'hairband',
+            'hairbelt'
+        ];
+        if (!allowedPreschoolItems.includes(itemNorm)) {
+            return false;
+        }
+    }
+
     if (!genderToken) return true;
     if (isBoyShirtItem(item)) return genderToken === 'boys';
     if (isGirlShirtItem(item)) return genderToken === 'girls';
