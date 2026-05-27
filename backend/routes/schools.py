@@ -388,16 +388,16 @@ def _normalize_item_token(value):
 
 
 def _normalize_standard(value):
-    text = str(value or "").strip()
+    text = str(value or "").strip().lower()
     if not text:
         return ""
     match = re.search(r"\d+", text)
     if not match:
-        return ""
+        return text
     try:
         return str(int(match.group(0)))
     except Exception:
-        return ""
+        return match.group(0)
 
 
 def _chunked(values, size=200):
@@ -669,6 +669,22 @@ def get_stocks():
         return jsonify({"success": False, "stocks": [], "message": f"Server error: {str(e)}"}), 500
 
 
+def _standard_sort_key(std):
+    std_clean = str(std or "").strip().lower()
+    if std_clean == "nursery":
+        return (0, 0, "nursery")
+    if std_clean == "lkg":
+        return (0, 1, "lkg")
+    if std_clean == "ukg":
+        return (0, 2, "ukg")
+    
+    # Try parsing number
+    match = re.search(r"\d+", std_clean)
+    if match:
+        return (1, int(match.group(0)), std_clean)
+    return (2, 0, std_clean)
+
+
 @schools_bp.route("/stocks/total-sold-report", methods=["GET"])
 def get_total_sold_report():
     """Get standard-wise sold quantity matrix for products present in school stock table."""
@@ -683,10 +699,22 @@ def get_total_sold_report():
             return jsonify({"success": True, "columns": [], "rows": empty_rows}), 200
 
         try:
-            stock_rows = supabase.table(stock_table).select("item, school_id").eq("school_id", school_id).execute().data or []
+            stock_rows = supabase.table(stock_table).select("item, school_id, standard").eq("school_id", school_id).execute().data or []
         except Exception:
-            stock_rows = supabase.table(stock_table).select("item, school_id").execute().data or []
+            stock_rows = supabase.table(stock_table).select("item, school_id, standard").execute().data or []
             stock_rows = [row for row in stock_rows if str(row.get("school_id", "")).strip() in ["", school_id]]
+
+        # Gather distinct standards present in stock dynamically
+        distinct_stds = set()
+        for row in stock_rows:
+            std_val = str(row.get("standard") or "").strip()
+            if std_val:
+                distinct_stds.add(std_val)
+
+        if not distinct_stds:
+            distinct_stds = {str(i) for i in range(1, 11)}
+
+        sorted_stds = sorted(list(distinct_stds), key=_standard_sort_key)
 
         product_tokens = sorted({
             _normalize_item_token(row.get("item"))
@@ -695,7 +723,7 @@ def get_total_sold_report():
         })
 
         rows_out = []
-        sold_by_standard = {str(i): defaultdict(int) for i in range(1, 11)}
+        sold_by_standard = {std: defaultdict(int) for std in sorted_stds}
 
         invoice_response = supabase.table("invoices").select("id, student_id, status").eq("school_id", school_id).execute()
         invoices = invoice_response.data or []
@@ -736,8 +764,7 @@ def get_total_sold_report():
                     if qty > 0:
                         sold_by_standard[std][item_token] += qty
 
-        for standard in range(1, 11):
-            std_key = str(standard)
+        for std_key in sorted_stds:
             row = {"standard": std_key}
             total = 0
             for token in product_tokens:
@@ -798,7 +825,7 @@ def get_total_remaining_report():
             })
 
         normalized_rows.sort(key=lambda x: (
-            int(x["standard"]) if x["standard"].isdigit() else 999,
+            _standard_sort_key(x["standard"]),
             x["item"],
             x["gender"]
         ))

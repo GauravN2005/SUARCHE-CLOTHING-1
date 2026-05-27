@@ -168,8 +168,9 @@ function getGenderToken(value) {
 
 function parseStandardNumber(value) {
     if (value === null || value === undefined) return NaN;
-    const text = String(value).trim();
+    const text = String(value).trim().toLowerCase();
     if (!text) return NaN;
+    if (text === 'nursery' || text === 'lkg' || text === 'ukg') return 0;
     // Try to extract a numeric standard (e.g., 'Std 5', '5', '5th')
     const m = text.match(/(\d+)/);
     if (m) return Number(m[1]);
@@ -254,7 +255,7 @@ function shouldShowItemForGender(item, genderToken) {
         const activeStd = parseStandardNumber(state.activeBillingStudent?.std || getSelectedStudentStandard() || 0);
         const isGirlIn8to10 = genderToken === 'girls' && Number.isFinite(activeStd) && activeStd >= 8 && activeStd <= 10;
         if (isSkirtItem(item)) {
-            return genderToken === 'girls' && Number.isFinite(activeStd) && activeStd >= 1 && activeStd <= 7;
+            return genderToken === 'girls' && Number.isFinite(activeStd) && activeStd >= 0 && activeStd <= 7;
         }
         if (isPantItem(item)) {
             return genderToken === 'boys' || isGirlIn8to10;
@@ -739,8 +740,14 @@ function resolveCatalogUnitPrice(item, standardToken, genderToken) {
         return 0;
     };
 
-    const stdKey = String(standardToken || '').trim();
-    const stdMap = stdKey ? (item.standardPriceMap?.[stdKey] || null) : null;
+    const stdKey = String(standardToken || '').trim().toLowerCase();
+    let stdMap = null;
+    if (stdKey && item.standardPriceMap && typeof item.standardPriceMap === 'object') {
+        const matchedKey = Object.keys(item.standardPriceMap).find(k => k.toLowerCase() === stdKey);
+        if (matchedKey) {
+            stdMap = item.standardPriceMap[matchedKey];
+        }
+    }
     if (stdMap && typeof stdMap === 'object') {
         const standardRowKeys = Object.keys(stdMap);
         for (const sizeKey of standardRowKeys) {
@@ -3347,6 +3354,9 @@ function getSelectedStudentStandard() {
     const raw = String(document.getElementById('add-student-class')?.value || '').trim();
     if (!raw) return '';
     const parsed = Number(raw);
+    if (Number.isNaN(parsed)) {
+        return raw;
+    }
     if (!Number.isFinite(parsed) || parsed <= 0) return '';
     return String(Math.trunc(parsed));
 }
