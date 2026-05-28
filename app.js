@@ -5337,9 +5337,9 @@ function openCreateShoeInvoiceModal(studentId) {
     document.getElementById('shoe-invoice-student-name').textContent = `Create Shoe Invoice - ${student.name}`;
     document.getElementById('shoe-invoice-qty').value = '1';
     
-    // Reset pending checkbox
-    const pendingChk = document.getElementById('shoe-invoice-pending');
-    if (pendingChk) pendingChk.checked = false;
+    // Reset pending quantity
+    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
+    if (pendingQtyInput) pendingQtyInput.value = '0';
 
     // Populate Shoe Product Select
     const itemSelect = document.getElementById('shoe-invoice-item');
@@ -5437,13 +5437,33 @@ function handleShoeSizeChange() {
 
 function changeShoeQuantity(delta) {
     const qtyInput = document.getElementById('shoe-invoice-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
     if (!qtyInput) return;
 
     let qty = parseInt(qtyInput.value, 10) || 1;
     qty = Math.max(1, qty + delta);
     qtyInput.value = qty;
 
+    // Cap pending quantity to the new total quantity
+    if (pendingQtyInput) {
+        let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
+        if (pendingQty > qty) {
+            pendingQtyInput.value = qty;
+        }
+    }
+
     updateShoeGrandTotal();
+}
+
+function changeShoePendingQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
+    if (!qtyInput || !pendingQtyInput) return;
+
+    const totalQty = parseInt(qtyInput.value, 10) || 1;
+    let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
+    pendingQty = Math.max(0, Math.min(totalQty, pendingQty + delta));
+    pendingQtyInput.value = pendingQty;
 }
 
 function updateShoeGrandTotal() {
@@ -5465,12 +5485,12 @@ function generateShoeInvoice(isDraft = false) {
     const itemName = document.getElementById('shoe-invoice-item').value;
     const size = document.getElementById('shoe-invoice-size').value;
     const qty = parseInt(document.getElementById('shoe-invoice-qty').value, 10) || 1;
+    const pendingQty = parseInt(document.getElementById('shoe-invoice-pending-qty').value, 10) || 0;
     const priceLabel = document.getElementById('shoe-invoice-price-label');
     const price = priceLabel ? parseFloat(priceLabel.getAttribute('data-price') || 0) : 0;
-    const isPending = document.getElementById('shoe-invoice-pending')?.checked || false;
 
-    if (isDraft && !isPending) {
-        showToast('Please check "Mark item as pending" to save as draft', 'warning');
+    if (isDraft && pendingQty <= 0) {
+        showToast('Please set pending quantity to at least 1 to save as draft', 'warning');
         return;
     }
 
@@ -5488,6 +5508,7 @@ function generateShoeInvoice(isDraft = false) {
         item_name: itemName,
         size: size,
         quantity: qty,
+        pending_quantity: pendingQty,
         unit_price: price,
         status: isDraft ? 'Draft' : 'Paid',
         created_by: state.user?.username || state.user?.email || 'Staff'
