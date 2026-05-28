@@ -5635,8 +5635,8 @@ function printShoeInvoice(invoiceId) {
             const isDraft = String(inv.status).toLowerCase() === 'draft';
             setPaperBillText('pb-payment-mode', isDraft ? 'DRAFT (SHOES)' : 'PAID (SHOES)');
             
-            // Handle stamp image
-            setPaperBillStatusStamp(isDraft ? 'DRAFT' : 'PAID', true);
+            // Handle stamp image (isDraft = true -> no 'paid' class -> red stamp; isDraft = false -> 'paid' class -> green stamp)
+            setPaperBillStatusStamp(isDraft ? 'DRAFT' : 'PAID', !isDraft);
             
             // Student details
             setPaperBillText('pb-student-name', student.student_name || student.name || '-');
@@ -5652,27 +5652,20 @@ function printShoeInvoice(invoiceId) {
                     const row = document.createElement('tr');
                     const itemTotal = Number(it.quantity) * Number(it.unit_price);
                     
-                    let displaySize = it.size || '-';
                     let qtyPending = 0;
                     
-                    if (displaySize.includes('(Pending:')) {
-                        const match = displaySize.match(/(.*?)\s*\(Pending:\s*(\d+)\)/i);
+                    if (it.size && it.size.includes('(Pending:')) {
+                        const match = it.size.match(/\(Pending:\s*(\d+)\)/i);
                         if (match) {
-                            displaySize = match[1].trim();
-                            qtyPending = parseInt(match[2], 10) || 0;
+                            qtyPending = parseInt(match[1], 10) || 0;
                         }
                     } else if (isDraft) {
                         qtyPending = it.quantity;
                     }
                     
-                    // Style row if the entire invoice is draft or if all items in this row are pending
-                    const isAllPending = qtyPending === it.quantity;
-                    const rowStyle = (isDraft || isAllPending) ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.85;"' : '';
-                    const pendingDescription = (isDraft || isAllPending) ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
-                    
                     row.innerHTML = `
                         <td style="text-align:center">${idx + 1}</td>
-                        <td ${rowStyle}>${it.item_name} (Size: ${displaySize})${pendingDescription}</td>
+                        <td>${it.item_name}</td>
                         <td style="text-align:center; font-weight: bold;"><span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span></td>
                         <td style="text-align:center; font-weight: bold;">${it.quantity}</td>
                         <td style="text-align:right">₹${Number(it.unit_price).toFixed(2)}</td>
