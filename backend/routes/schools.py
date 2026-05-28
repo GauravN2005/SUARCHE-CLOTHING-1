@@ -543,6 +543,28 @@ def get_school(school_id):
         return jsonify({"message": f"Server error: {str(e)}"}), 500
 
 
+def _natural_sort_key(size_str):
+    # Try to convert to float/int if it's purely numeric
+    try:
+        s = str(size_str).strip()
+        if s.isdigit():
+            return (0, int(s), s)
+        return (0, float(s), s)
+    except ValueError:
+        pass
+    
+    # Standard clothing sizes
+    sizes_order = {
+        "xxs": 1, "xs": 2, "s": 3, "m": 4, "l": 5, "xl": 6,
+        "xxl": 7, "3xl": 8, "4xl": 9, "5xl": 10, "-": 99
+    }
+    s_lower = str(size_str).strip().lower()
+    if s_lower in sizes_order:
+        return (1, sizes_order[s_lower], size_str)
+        
+    return (2, s_lower, size_str)
+
+
 @schools_bp.route("/uniform-catalog/<school_id>", methods=["GET"])
 def get_uniform_catalog(school_id):
     """Get uniform catalog for a school"""
@@ -588,6 +610,40 @@ def get_uniform_catalog(school_id):
                             print(f"[INFO] Loaded local catalog for school {school_id} from {local_catalog_path}")
             except Exception as e:
                 print(f"Failed to load local catalog fallback for {school_id}: {e}")
+
+        # 3. Dynamic Stock Sizes override: Fetch actual sizes from the Available Stock section (stock_table)
+        stock_table = _resolve_stock_table()
+        if stock_table:
+            try:
+                stock_res = supabase.table(stock_table).select("item", "size").eq("school_id", school_id).execute()
+                stock_rows = stock_res.data or []
+                if stock_rows:
+                    sizes_by_item = {}
+                    for r in stock_rows:
+                        raw_item = r.get("item") or ""
+                        if not raw_item:
+                            continue
+                        item_key = _clean_item_name(raw_item).lower()
+                        
+                        raw_size = r.get("size")
+                        if raw_size is None or str(raw_size).strip().lower() in ["none", "null", "nan", ""]:
+                            continue
+                        
+                        size_str = str(raw_size).strip()
+                        if not size_str:
+                            continue
+                            
+                        if item_key not in sizes_by_item:
+                            sizes_by_item[item_key] = set()
+                        sizes_by_item[item_key].add(size_str)
+                    
+                    # Apply stock-based sizes to catalog items
+                    for item in items:
+                        item_key = item.get("item_name", "").lower()
+                        if item_key in sizes_by_item and sizes_by_item[item_key]:
+                            item["sizes"] = sorted(list(sizes_by_item[item_key]), key=_natural_sort_key)
+            except Exception as e:
+                print(f"[SCHOOLS] Error dynamically merging stock-based sizes: {e}")
 
         return jsonify({"items": items}), 200
     except Exception as e:
