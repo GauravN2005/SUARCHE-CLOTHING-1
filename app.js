@@ -5652,17 +5652,29 @@ function printShoeInvoice(invoiceId) {
                     const row = document.createElement('tr');
                     const itemTotal = Number(it.quantity) * Number(it.unit_price);
                     
-                    const qtyPending = isDraft ? it.quantity : 0;
-                    const qtyShipped = isDraft ? 0 : it.quantity;
+                    let displaySize = it.size || '-';
+                    let qtyPending = 0;
                     
-                    const rowStyle = isDraft ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.85;"' : '';
-                    const pendingDescription = isDraft ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
+                    if (displaySize.includes('(Pending:')) {
+                        const match = displaySize.match(/(.*?)\s*\(Pending:\s*(\d+)\)/i);
+                        if (match) {
+                            displaySize = match[1].trim();
+                            qtyPending = parseInt(match[2], 10) || 0;
+                        }
+                    } else if (isDraft) {
+                        qtyPending = it.quantity;
+                    }
+                    
+                    // Style row if the entire invoice is draft or if all items in this row are pending
+                    const isAllPending = qtyPending === it.quantity;
+                    const rowStyle = (isDraft || isAllPending) ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.85;"' : '';
+                    const pendingDescription = (isDraft || isAllPending) ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
                     
                     row.innerHTML = `
                         <td style="text-align:center">${idx + 1}</td>
-                        <td ${rowStyle}>${it.item_name} (Size: ${it.size})${pendingDescription}</td>
+                        <td ${rowStyle}>${it.item_name} (Size: ${displaySize})${pendingDescription}</td>
                         <td style="text-align:center; font-weight: bold;"><span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span></td>
-                        <td style="text-align:center; font-weight: bold;">${qtyShipped}</td>
+                        <td style="text-align:center; font-weight: bold;">${it.quantity}</td>
                         <td style="text-align:right">₹${Number(it.unit_price).toFixed(2)}</td>
                         <td style="text-align:right">₹${itemTotal.toFixed(2)}</td>
                     `;

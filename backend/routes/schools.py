@@ -1057,26 +1057,16 @@ def create_shoe_invoice():
         
         invoice_id = inv_res.data[0]["id"]
 
-        # 2. Insert shoe_invoice_items (split shipped and pending)
-        if shipped_quantity > 0:
-            shipped_payload = {
-                "invoice_id": invoice_id,
-                "item_name": item_name,
-                "size": size,
-                "quantity": shipped_quantity,
-                "unit_price": unit_price
-            }
-            supabase.table("shoe_invoice_items").insert(shipped_payload).execute()
-
-        if pending_quantity > 0:
-            pending_payload = {
-                "invoice_id": invoice_id,
-                "item_name": f"{item_name} (Pending)",
-                "size": size,
-                "quantity": pending_quantity,
-                "unit_price": unit_price
-            }
-            supabase.table("shoe_invoice_items").insert(pending_payload).execute()
+        # 2. Insert shoe_invoice_items (single row)
+        saved_size = f"{size} (Pending: {pending_quantity})" if pending_quantity > 0 else size
+        item_payload = {
+            "invoice_id": invoice_id,
+            "item_name": item_name,
+            "size": saved_size,
+            "quantity": quantity,
+            "unit_price": unit_price
+        }
+        supabase.table("shoe_invoice_items").insert(item_payload).execute()
 
         # 3. Decrement stock in shoe_stocks (ONLY if status is NOT Draft and shipped_quantity > 0)
         if status.lower() != "draft" and shipped_quantity > 0:
