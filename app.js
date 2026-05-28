@@ -253,8 +253,9 @@ function shouldShowItemForGender(item, genderToken) {
     // Nursery, LKG, UKG article visibility filter (only show School Uniform, PT Suit, PT Socks, Socks, Hair Band, and Hair Belt)
     const activeStdRaw = String(state.activeBillingStudent?.std || getSelectedStudentStandard() || '').trim().toLowerCase();
     const isPreschool = activeStdRaw === 'nursery' || activeStdRaw === 'lkg' || activeStdRaw === 'ukg';
+    const itemNorm = normalizeItemKey(item.name || item.item_name || '');
+    
     if (isPreschool) {
-        const itemNorm = normalizeItemKey(item.name || item.item_name || '');
         const allowedPreschoolItems = [
             'schooluniform',
             'ptsuit',
@@ -264,6 +265,11 @@ function shouldShowItemForGender(item, genderToken) {
             'hairbelt'
         ];
         if (!allowedPreschoolItems.includes(itemNorm)) {
+            return false;
+        }
+    } else {
+        // 'School Uniform' is exclusively for Nursery, LKG, and UKG. Hide for older classes (Std 1-10)
+        if (itemNorm === 'schooluniform') {
             return false;
         }
     }
