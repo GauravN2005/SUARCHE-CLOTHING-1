@@ -394,10 +394,18 @@ function setPaymentMode(mode) {
     }
 }
 
-function showView(viewId) {
+function showView(viewId, pushToHistory = true) {
     document.querySelectorAll('.view, #app-shell').forEach(el => el.classList.add('hidden'));
     const target = document.getElementById(viewId);
     if (target) target.classList.remove('hidden');
+
+    if (pushToHistory && viewId !== 'app-shell') {
+        history.pushState({
+            viewId,
+            tabId: state.activeTab || 'dashboard',
+            schoolId: state.activeSchool?.id || null
+        }, '', `#${viewId}`);
+    }
 
     // Ensure school list is always refreshed when this screen is shown.
     if (viewId === 'view-school-select') {
@@ -1040,7 +1048,7 @@ function fetchInvoices(options = {}) {
         });
     }
 
-function switchNav(target) {
+function switchNav(target, pushToHistory = true) {
     persistActiveTabSession(target);
     document.querySelectorAll('.subview').forEach(el => el.classList.add('hidden'));
     const current = document.getElementById(`subview-${target}`);
@@ -1050,6 +1058,14 @@ function switchNav(target) {
         if (el.getAttribute('data-target') === target) el.classList.add('active');
         else el.classList.remove('active');
     });
+
+    if (pushToHistory) {
+        history.pushState({
+            viewId: 'app-shell',
+            tabId: target,
+            schoolId: state.activeSchool?.id || null
+        }, '', `#tab-${target}`);
+    }
 
     if (target === 'dashboard') updateShoesSectionVisibility();
     if (target === 'students-list') renderStudentsTable(document.getElementById('search-student')?.value || '');
@@ -1074,7 +1090,7 @@ function switchNav(target) {
     if (target === 'billing-pos') {
         if (!state.activeBillingStudent) {
             showToast('Select a student first from Students list.', 'error');
-            switchNav('students-list');
+            switchNav('students-list', pushToHistory);
             return;
         }
         setupBillingView();
@@ -4746,6 +4762,85 @@ function initApp() {
         if (!file || !disp || !name) return;
         name.textContent = file.name;
         disp.classList.remove('hidden');
+    });
+
+    // Initialize browser history routing state and popstate listener
+    if (!history.state) {
+        if (state.user?.id) {
+            if (state.activeSchool?.id) {
+                history.replaceState({
+                    viewId: 'app-shell',
+                    tabId: state.activeTab || 'dashboard',
+                    schoolId: state.activeSchool.id
+                }, '', `#tab-${state.activeTab || 'dashboard'}`);
+            } else {
+                history.replaceState({
+                    viewId: 'view-school-select',
+                    tabId: null,
+                    schoolId: null
+                }, '', '#view-school-select');
+            }
+        } else {
+            history.replaceState({
+                viewId: 'view-login',
+                tabId: null,
+                schoolId: null
+            }, '', '#view-login');
+        }
+    }
+
+    window.addEventListener('popstate', (e) => {
+        const routeState = e.state;
+        if (routeState) {
+            const { viewId, tabId, schoolId } = routeState;
+            
+            // 1. If not logged in, force view-login
+            if (!state.user?.id) {
+                showView('view-login', false);
+                return;
+            }
+            
+            // 2. Restore active school if needed
+            if (schoolId) {
+                if (!state.activeSchool || String(state.activeSchool.id) !== String(schoolId)) {
+                    const foundSchool = (state.schools || []).find(s => String(s.id) === String(schoolId));
+                    if (foundSchool) {
+                        state.activeSchool = foundSchool;
+                        persistActiveSchoolSession();
+                        const activeSchoolNameEl = document.getElementById('active-school-name');
+                        if (activeSchoolNameEl) activeSchoolNameEl.textContent = foundSchool.name;
+                        updateTopbarUserInfo();
+                        document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+                        updateShoesSectionVisibility();
+                        loadUniformCatalog().finally(() => {
+                            fetchStudents({ force: true });
+                            fetchInvoices({ force: true });
+                        });
+                    }
+                }
+            } else {
+                state.activeSchool = null;
+                persistActiveSchoolSession();
+            }
+            
+            // 3. Render appropriate view/tab
+            if (viewId) {
+                showView(viewId, false);
+            }
+            if (viewId === 'app-shell' && tabId) {
+                switchNav(tabId, false);
+            }
+        } else {
+            // Fallback for initial state (e.g. no state in history)
+            if (!state.user?.id) {
+                showView('view-login', false);
+            } else if (!state.activeSchool?.id) {
+                showView('view-school-select', false);
+            } else {
+                showView('app-shell', false);
+                switchNav(state.activeTab || 'dashboard', false);
+            }
+        }
     });
 }
 
