@@ -1002,6 +1002,10 @@ def create_shoe_invoice():
         quantity = int(data.get("quantity", 1))
         unit_price = float(data.get("unit_price", 0.0))
         created_by = data.get("created_by", "Staff")
+        status = str(data.get("status") or "Paid").strip()
+
+        if status not in ["Paid", "Draft"]:
+            status = "Paid"
 
         if not school_id or not student_id or not item_name or not size:
             return jsonify({"success": False, "message": "Missing required fields"}), 400
@@ -1041,7 +1045,7 @@ def create_shoe_invoice():
             "student_id": student_id,
             "invoice_number": invoice_number,
             "created_by": created_by,
-            "status": "Paid",
+            "status": status,
             "total": total
         }
         inv_res = supabase.table("shoe_invoices").insert(invoice_payload).execute()
@@ -1060,22 +1064,23 @@ def create_shoe_invoice():
         }
         supabase.table("shoe_invoice_items").insert(item_payload).execute()
 
-        # 3. Decrement stock in shoe_stocks
-        try:
-            stock_record = supabase.table("shoe_stocks")\
-                .select("id, stock")\
-                .eq("school_id", school_id)\
-                .eq("item_name", item_name)\
-                .eq("size", size)\
-                .execute()
-            
-            if stock_record.data:
-                rec = stock_record.data[0]
-                current_stock = int(rec.get("stock", 0))
-                new_stock = max(0, current_stock - quantity)
-                supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
-        except Exception as e:
-            print(f"[SHOE INVOICE] Stock decrement error: {e}")
+        # 3. Decrement stock in shoe_stocks (ONLY if status is NOT Draft)
+        if status.lower() != "draft":
+            try:
+                stock_record = supabase.table("shoe_stocks")\
+                    .select("id, stock")\
+                    .eq("school_id", school_id)\
+                    .eq("item_name", item_name)\
+                    .eq("size", size)\
+                    .execute()
+                
+                if stock_record.data:
+                    rec = stock_record.data[0]
+                    current_stock = int(rec.get("stock", 0))
+                    new_stock = max(0, current_stock - quantity)
+                    supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
+            except Exception as e:
+                print(f"[SHOE INVOICE] Stock decrement error: {e}")
 
         return jsonify({
             "success": True,

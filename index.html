@@ -1020,7 +1020,7 @@
                                             <th>Student</th>
                                             <th>Standard</th>
                                             <th>Total</th>
-                                            <th>Created By</th>
+                                            <th>Status</th>
                                             <th>Date</th>
                                             <th class="text-right">Action</th>
                                         </tr>
@@ -1094,11 +1094,20 @@
                         <span class="font-bold text-teal">Grand Total:</span>
                         <span class="font-bold text-xl text-teal" id="shoe-invoice-total-label" style="color: var(--teal); font-size: 1.3rem;">₹0.00</span>
                     </div>
+
+                    <!-- Option to mark item as pending -->
+                    <div class="form-group mb-3" style="display: flex; align-items: center; gap: 8px; margin-top: 1.2rem;">
+                        <input type="checkbox" id="shoe-invoice-pending" style="width: 18px; height: 18px; cursor: pointer;">
+                        <label for="shoe-invoice-pending" class="font-medium text-sm" style="cursor: pointer; user-select: none;">Mark item as pending</label>
+                    </div>
                 </div>
 
                 <div class="flex-end gap-2" style="display: flex; justify-content: flex-end; gap: 0.75rem;">
                     <button class="btn btn-outline" onclick="closeModal('create-shoe-invoice-modal')">Cancel</button>
-                    <button class="btn btn-primary" id="btn-submit-shoe-invoice" onclick="generateShoeInvoice()">
+                    <button class="btn btn-outline" id="btn-draft-shoe-invoice" onclick="generateShoeInvoice(true)">
+                        <i class="ph ph-floppy-disk"></i> Save as Draft
+                    </button>
+                    <button class="btn btn-primary" id="btn-submit-shoe-invoice" onclick="generateShoeInvoice(false)">
                         <i class="ph ph-receipt"></i> Generate Invoice
                     </button>
                 </div>

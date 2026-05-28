@@ -5336,6 +5336,10 @@ function openCreateShoeInvoiceModal(studentId) {
     document.getElementById('shoe-invoice-student-id').value = studentId;
     document.getElementById('shoe-invoice-student-name').textContent = `Create Shoe Invoice - ${student.name}`;
     document.getElementById('shoe-invoice-qty').value = '1';
+    
+    // Reset pending checkbox
+    const pendingChk = document.getElementById('shoe-invoice-pending');
+    if (pendingChk) pendingChk.checked = false;
 
     // Populate Shoe Product Select
     const itemSelect = document.getElementById('shoe-invoice-item');
@@ -5456,20 +5460,26 @@ function updateShoeGrandTotal() {
     totalLabel.textContent = `₹${grandTotal.toFixed(2)}`;
 }
 
-function generateShoeInvoice() {
+function generateShoeInvoice(isDraft = false) {
     const studentId = document.getElementById('shoe-invoice-student-id').value;
     const itemName = document.getElementById('shoe-invoice-item').value;
     const size = document.getElementById('shoe-invoice-size').value;
     const qty = parseInt(document.getElementById('shoe-invoice-qty').value, 10) || 1;
     const priceLabel = document.getElementById('shoe-invoice-price-label');
     const price = priceLabel ? parseFloat(priceLabel.getAttribute('data-price') || 0) : 0;
+    const isPending = document.getElementById('shoe-invoice-pending')?.checked || false;
+
+    if (isDraft && !isPending) {
+        showToast('Please check "Mark item as pending" to save as draft', 'warning');
+        return;
+    }
 
     if (!studentId || !itemName || !size) {
         showToast('Please select all invoice options', 'error');
         return;
     }
 
-    const btn = document.getElementById('btn-submit-shoe-invoice');
+    const btn = isDraft ? document.getElementById('btn-draft-shoe-invoice') : document.getElementById('btn-submit-shoe-invoice');
     if (btn) btn.disabled = true;
 
     const payload = {
@@ -5479,6 +5489,7 @@ function generateShoeInvoice() {
         size: size,
         quantity: qty,
         unit_price: price,
+        status: isDraft ? 'Draft' : 'Paid',
         created_by: state.user?.username || state.user?.email || 'Staff'
     };
 
@@ -5494,7 +5505,7 @@ function generateShoeInvoice() {
             showToast(data.message || 'Shoe invoice generated successfully!');
             closeModal('create-shoe-invoice-modal');
             
-            // Reload shoe stocks to reflect decremented quantities
+            // Reload shoe stocks to reflect decremented quantities (only if not draft)
             loadShoeStocks();
             // Switch to invoices tab and reload invoices
             switchShoesTab('invoices');
@@ -5553,12 +5564,17 @@ function renderShoeInvoicesTable() {
             year: 'numeric'
         });
         
+        const status = inv.status || 'Paid';
+        const isDraft = String(status).toLowerCase() === 'draft';
+        const badgeClass = isDraft ? 'badge-warning' : 'badge-success';
+        const statusBadge = `<span class="badge ${badgeClass}">${status}</span>`;
+        
         tr.innerHTML = `
             <td class="font-medium text-teal">${inv.invoice_number}</td>
             <td class="font-medium">${inv.student_name || '-'}</td>
             <td><span class="badge badge-outline">${inv.std || '-'}</span></td>
             <td class="font-bold">₹${Number(inv.total || 0).toFixed(2)}</td>
-            <td>${formatUserLabel(inv.created_by)}</td>
+            <td>${statusBadge}</td>
             <td>${formattedDate}</td>
             <td class="text-right">
                 <button class="btn btn-outline btn-sm" onclick="printShoeInvoice('${inv.id}')" title="Print/View Invoice">
@@ -5594,10 +5610,12 @@ function printShoeInvoice(invoiceId) {
             });
             setPaperBillText('pb-date', formattedDate);
             setPaperBillText('pb-time', formattedTime);
-            setPaperBillText('pb-payment-mode', 'PAID (SHOES)');
+            
+            const isDraft = String(inv.status).toLowerCase() === 'draft';
+            setPaperBillText('pb-payment-mode', isDraft ? 'DRAFT (SHOES)' : 'PAID (SHOES)');
             
             // Handle stamp image
-            setPaperBillStatusStamp('PAID', true);
+            setPaperBillStatusStamp(isDraft ? 'DRAFT' : 'PAID', true);
             
             // Student details
             setPaperBillText('pb-student-name', student.student_name || student.name || '-');
@@ -5612,11 +5630,18 @@ function printShoeInvoice(invoiceId) {
                 items.forEach((it, idx) => {
                     const row = document.createElement('tr');
                     const itemTotal = Number(it.quantity) * Number(it.unit_price);
+                    
+                    const qtyPending = isDraft ? it.quantity : 0;
+                    const qtyShipped = isDraft ? 0 : it.quantity;
+                    
+                    const rowStyle = isDraft ? 'style="background-color: #ffebee; text-decoration: line-through; opacity: 0.85;"' : '';
+                    const pendingDescription = isDraft ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
+                    
                     row.innerHTML = `
                         <td style="text-align:center">${idx + 1}</td>
-                        <td>${it.item_name} (Size: ${it.size})</td>
-                        <td style="text-align:center; font-weight: bold;"><span style="color: #2e7d32; font-weight: bold;">0</span></td>
-                        <td style="text-align:center; font-weight: bold;">${it.quantity}</td>
+                        <td ${rowStyle}>${it.item_name} (Size: ${it.size})${pendingDescription}</td>
+                        <td style="text-align:center; font-weight: bold;"><span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span></td>
+                        <td style="text-align:center; font-weight: bold;">${qtyShipped}</td>
                         <td style="text-align:right">₹${Number(it.unit_price).toFixed(2)}</td>
                         <td style="text-align:right">₹${itemTotal.toFixed(2)}</td>
                     `;
