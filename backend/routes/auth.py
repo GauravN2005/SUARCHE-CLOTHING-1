@@ -13,8 +13,8 @@ supabase = get_supabase()
 # Mock users for demo/testing when Supabase is unavailable
 MOCK_USERS = {
     "nimbalkargaurav100@gmail.com": {
-        "id": "00000000-0000-0000-0000-000000000001",
-        "username": "admin_user",
+        "id": "31c5a2cb-4031-4508-9c69-eca7d20a75c4",
+        "username": "Gaurav Nimbalkar",
         "email": "nimbalkargaurav100@gmail.com",
         "password_hash": hashlib.sha256("Gaurav123@@".encode()).hexdigest(),
         "role": "admin",
