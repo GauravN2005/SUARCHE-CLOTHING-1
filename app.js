@@ -5588,7 +5588,18 @@ function renderShoeInvoicesTable() {
         const status = inv.status || 'Paid';
         const isDraft = String(status).toLowerCase() === 'draft';
         const badgeClass = isDraft ? 'badge-warning' : 'badge-success';
-        const statusBadge = `<span class="badge ${badgeClass}">${status}</span>`;
+        
+        let statusBadge = `<span class="badge ${badgeClass}">${status}</span>`;
+        if (isDraft) {
+            statusBadge = `
+                <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 4px;">
+                    <span class="badge ${badgeClass}">${status}</span>
+                    <button class="btn btn-success btn-xs" style="padding: 2px 6px; font-size: 0.7rem; display: flex; align-items: center; gap: 4px;" onclick="payShoeInvoice('${inv.id}', event)">
+                        <i class="ph ph-check-circle"></i> Mark as Paid
+                    </button>
+                </div>
+            `;
+        }
         
         tr.innerHTML = `
             <td class="font-medium text-teal">${inv.invoice_number}</td>
@@ -5604,6 +5615,35 @@ function renderShoeInvoicesTable() {
             </td>
         `;
         table.appendChild(tr);
+    });
+}
+
+function payShoeInvoice(invoiceId, event) {
+    if (event) event.stopPropagation();
+    
+    if (!confirm('Are you sure you want to mark this shoe invoice as Paid? This will update stock levels.')) {
+        return;
+    }
+
+    fetch(`${API_BASE}/stocks/shoes/invoices/${invoiceId}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            showToast('Shoe invoice marked as Paid successfully!');
+            // Reload shoe stocks to reflect decremented stock
+            loadShoeStocks();
+            // Reload invoices list
+            loadShoeInvoices();
+        } else {
+            showToast(data.message || 'Failed to update invoice status', 'error');
+        }
+    })
+    .catch(err => {
+        console.error('payShoeInvoice error', err);
+        showToast('Connection error while updating invoice', 'error');
     });
 }
 

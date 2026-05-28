@@ -1122,6 +1122,75 @@ def get_shoe_invoices():
         print(f"Get shoe invoices error: {str(e)}")
         return jsonify({"success": False, "message": f"Server error: {str(e)}", "invoices": []}), 500
 
+
+@schools_bp.route("/stocks/shoes/invoices/<invoice_id>/pay", methods=["POST"])
+def mark_shoe_invoice_paid(invoice_id):
+    """Mark a draft shoe invoice as Paid and decrement stock for shipped items"""
+    try:
+        import re
+        # 1. Fetch the invoice and its items
+        inv_res = supabase.table("shoe_invoices").select("*").eq("id", invoice_id).execute()
+        if not inv_res.data:
+            return jsonify({"success": False, "message": "Invoice not found"}), 404
+        
+        invoice = inv_res.data[0]
+        if str(invoice.get("status") or "").lower() == "paid":
+            return jsonify({"success": True, "message": "Invoice is already paid"}), 200
+
+        # 2. Update status to 'Paid' in shoe_invoices
+        supabase.table("shoe_invoices").update({"status": "Paid"}).eq("id", invoice_id).execute()
+
+        # 3. Retrieve items and decrement stock in shoe_stocks
+        items_res = supabase.table("shoe_invoice_items").select("*").eq("invoice_id", invoice_id).execute()
+        items = items_res.data or []
+        
+        school_id = invoice.get("school_id")
+        
+        for it in items:
+            item_name = it.get("item_name") or ""
+            clean_item_name = item_name.replace(" (Pending)", "").strip()
+            
+            size_val = it.get("size") or ""
+            clean_size = size_val
+            if "(Pending:" in size_val:
+                m = re.match(r"(.*?)\s*\(Pending:\s*(\d+)\)", size_val, re.IGNORECASE)
+                if m:
+                    clean_size = m.group(1).strip()
+            
+            qty = int(it.get("quantity", 0))
+            if qty > 0 and school_id and clean_item_name and clean_size:
+                try:
+                    stock_record = supabase.table("shoe_stocks")\
+                        .select("id, stock")\
+                        .eq("school_id", school_id)\
+                        .eq("item_name", clean_item_name)\
+                        .eq("size", clean_size)\
+                        .execute()
+                    
+                    if stock_record.data:
+                        rec = stock_record.data[0]
+                        current_stock = int(rec.get("stock", 0))
+                        new_stock = max(0, current_stock - qty)
+                        supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
+                except Exception as e:
+                    print(f"[SHOE INVOICE PAY] Stock decrement error: {e}")
+            
+            # Clean up pending sizes inside the database items
+            if "(Pending:" in size_val:
+                m = re.match(r"(.*?)\s*\(Pending:\s*(\d+)\)", size_val, re.IGNORECASE)
+                if m:
+                    clean_size = m.group(1).strip()
+                    try:
+                        supabase.table("shoe_invoice_items").update({"size": clean_size}).eq("id", it["id"]).execute()
+                    except Exception as e:
+                        print(f"[SHOE INVOICE PAY] Size clean error: {e}")
+
+        return jsonify({"success": True, "message": "Shoe invoice marked as Paid successfully"}), 200
+    except Exception as e:
+        print(f"Mark shoe invoice paid error: {str(e)}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+
+
 @schools_bp.route("/stocks/shoes/invoices/<invoice_id>", methods=["GET"])
 def get_shoe_invoice_details(invoice_id):
     """Get detailed shoe invoice and its items"""
