@@ -992,26 +992,40 @@ def delete_shoe_stock(item_id):
 
 @schools_bp.route("/stocks/shoes/invoice", methods=["POST"])
 def create_shoe_invoice():
-    """Create a new shoe invoice and decrement stock"""
+    """Create a new shoe invoice and decrement stock for all items"""
     try:
         data = request.get_json(silent=True) or {}
         school_id = data.get("school_id")
         student_id = data.get("student_id")
-        item_name = data.get("item_name")
-        size = data.get("size")
-        quantity = int(data.get("quantity", 1))
-        pending_quantity = int(data.get("pending_quantity", 0))
-        unit_price = float(data.get("unit_price", 0.0))
         created_by = data.get("created_by", "Staff")
         status = str(data.get("status") or "Paid").strip()
-
-        shipped_quantity = max(0, quantity - pending_quantity)
 
         if status not in ["Paid", "Draft"]:
             status = "Paid"
 
-        if not school_id or not student_id or not item_name or not size:
-            return jsonify({"success": False, "message": "Missing required fields"}), 400
+        if not school_id or not student_id:
+            return jsonify({"success": False, "message": "Missing school_id or student_id"}), 400
+
+        # Handle items list
+        items = data.get("items")
+        if not items:
+            # Fallback to single item payload for backward compatibility
+            item_name = data.get("item_name")
+            size = data.get("size")
+            quantity = int(data.get("quantity", 1))
+            pending_quantity = int(data.get("pending_quantity", 0))
+            unit_price = float(data.get("unit_price", 0.0))
+            
+            if not item_name or not size:
+                return jsonify({"success": False, "message": "Missing required fields"}), 400
+                
+            items = [{
+                "item_name": item_name,
+                "size": size,
+                "quantity": quantity,
+                "pending_quantity": pending_quantity,
+                "unit_price": unit_price
+            }]
 
         # Generate a unique shoe invoice number like SHOE-INV-00001
         try:
@@ -1041,8 +1055,10 @@ def create_shoe_invoice():
             random_suffix = "".join(random.choices("0123456789", k=5))
             invoice_number = f"SHOE-INV-{random_suffix}"
 
-        # 1. Insert shoe_invoice
-        total = quantity * unit_price
+        # 1. Calculate combined total
+        total = sum(int(it.get("quantity", 1)) * float(it.get("unit_price", 0.0)) for it in items)
+
+        # 2. Insert shoe_invoice
         invoice_payload = {
             "school_id": school_id,
             "student_id": student_id,
@@ -1057,34 +1073,42 @@ def create_shoe_invoice():
         
         invoice_id = inv_res.data[0]["id"]
 
-        # 2. Insert shoe_invoice_items (single row)
-        saved_size = f"{size} (Pending: {pending_quantity})" if pending_quantity > 0 else size
-        item_payload = {
-            "invoice_id": invoice_id,
-            "item_name": item_name,
-            "size": saved_size,
-            "quantity": quantity,
-            "unit_price": unit_price
-        }
-        supabase.table("shoe_invoice_items").insert(item_payload).execute()
+        # 3. Insert items and reconcile stocks
+        for it in items:
+            it_name = it.get("item_name")
+            it_size = it.get("size")
+            it_qty = int(it.get("quantity", 1))
+            it_pending = int(it.get("pending_quantity", 0))
+            it_price = float(it.get("unit_price", 0.0))
+            shipped_qty = max(0, it_qty - it_pending)
 
-        # 3. Decrement stock in shoe_stocks (ONLY if status is NOT Draft and shipped_quantity > 0)
-        if status.lower() != "draft" and shipped_quantity > 0:
-            try:
-                stock_record = supabase.table("shoe_stocks")\
-                    .select("id, stock")\
-                    .eq("school_id", school_id)\
-                    .eq("item_name", item_name)\
-                    .eq("size", size)\
-                    .execute()
-                
-                if stock_record.data:
-                    rec = stock_record.data[0]
-                    current_stock = int(rec.get("stock", 0))
-                    new_stock = max(0, current_stock - shipped_quantity)
-                    supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
-            except Exception as e:
-                print(f"[SHOE INVOICE] Stock decrement error: {e}")
+            saved_size = f"{it_size} (Pending: {it_pending})" if it_pending > 0 else it_size
+            item_payload = {
+                "invoice_id": invoice_id,
+                "item_name": it_name,
+                "size": saved_size,
+                "quantity": it_qty,
+                "unit_price": it_price
+            }
+            supabase.table("shoe_invoice_items").insert(item_payload).execute()
+
+            # Decrement stock in shoe_stocks (ONLY if status is NOT Draft and shipped_qty > 0)
+            if status.lower() != "draft" and shipped_qty > 0:
+                try:
+                    stock_record = supabase.table("shoe_stocks")\
+                        .select("id, stock")\
+                        .eq("school_id", school_id)\
+                        .eq("item_name", it_name)\
+                        .eq("size", it_size)\
+                        .execute()
+                    
+                    if stock_record.data:
+                        rec = stock_record.data[0]
+                        current_stock = int(rec.get("stock", 0))
+                        new_stock = max(0, current_stock - shipped_qty)
+                        supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
+                except Exception as ex:
+                    print(f"[SHOE INVOICE] Stock decrement error for {it_name}: {ex}")
 
         return jsonify({
             "success": True,

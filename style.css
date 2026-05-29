@@ -1874,3 +1874,9 @@ img {
         padding: 0 1rem;
     }
 }
+
+@media (max-width: 576px) {
+    .shoe-cards-container {
+        grid-template-columns: 1fr !important;
+    }
+}

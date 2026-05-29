@@ -5335,116 +5335,114 @@ function openCreateShoeInvoiceModal(studentId) {
     // Set modal student references
     document.getElementById('shoe-invoice-student-id').value = studentId;
     document.getElementById('shoe-invoice-student-name').textContent = `Create Shoe Invoice - ${student.name}`;
-    document.getElementById('shoe-invoice-qty').value = '1';
     
-    // Reset pending quantity
-    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
-    if (pendingQtyInput) pendingQtyInput.value = '0';
+    // Reset quantities to 0
+    document.getElementById('shoe-invoice-regular-qty').value = '0';
+    document.getElementById('shoe-invoice-regular-pending-qty').value = '0';
+    document.getElementById('shoe-invoice-pt-qty').value = '0';
+    document.getElementById('shoe-invoice-pt-pending-qty').value = '0';
 
-    // Populate Shoe Product Select
-    const itemSelect = document.getElementById('shoe-invoice-item');
-    if (!itemSelect) return;
+    // Populate Size Selects from state.shoeStocks
+    const regularSizeSelect = document.getElementById('shoe-invoice-regular-size');
+    const ptSizeSelect = document.getElementById('shoe-invoice-pt-size');
     
-    itemSelect.innerHTML = '';
+    if (regularSizeSelect) regularSizeSelect.innerHTML = '';
+    if (ptSizeSelect) ptSizeSelect.innerHTML = '';
 
-    // Extract unique shoe items from loaded shoeStocks
-    const uniqueItems = [...new Set(state.shoeStocks.map(s => s.item_name))].sort();
-    
-    if (uniqueItems.length === 0) {
+    // Get available sizes for Shoes (Regular Shoes) and PT Shoes
+    const regularSizes = state.shoeStocks.filter(s => s.item_name === 'Shoes').map(s => s.size);
+    const ptSizes = state.shoeStocks.filter(s => s.item_name === 'PT Shoes').map(s => s.size);
+
+    if (regularSizes.length === 0 && ptSizes.length === 0) {
         showToast('Please upload shoe stock inventory first.', 'warning');
         return;
     }
 
-    uniqueItems.forEach(item => {
-        const opt = document.createElement('option');
-        opt.value = item;
-        opt.textContent = item;
-        itemSelect.appendChild(opt);
-    });
+    // Helper to sort sizes
+    const sortSizes = (sizesList) => {
+        return [...new Set(sizesList)].sort((a, b) => {
+            const lowerA = String(a).toLowerCase().trim();
+            const lowerB = String(b).toLowerCase().trim();
+            const hasCA = lowerA.endsWith('c');
+            const hasCB = lowerB.endsWith('c');
+            if (hasCA && !hasCB) return -1;
+            if (!hasCA && hasCB) return 1;
+            const numA = parseInt(lowerA, 10);
+            const numB = parseInt(lowerB, 10);
+            if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+            return lowerA.localeCompare(lowerB);
+        });
+    };
+
+    const sortedRegular = sortSizes(regularSizes);
+    const sortedPT = sortSizes(ptSizes);
+
+    if (regularSizeSelect) {
+        sortedRegular.forEach(sz => {
+            const opt = document.createElement('option');
+            opt.value = sz;
+            opt.textContent = sz;
+            regularSizeSelect.appendChild(opt);
+        });
+    }
+
+    if (ptSizeSelect) {
+        sortedPT.forEach(sz => {
+            const opt = document.createElement('option');
+            opt.value = sz;
+            opt.textContent = sz;
+            ptSizeSelect.appendChild(opt);
+        });
+    }
 
     // Open modal
     openModal('create-shoe-invoice-modal');
 
-    // Trigger product change to load sizes and prices
-    handleShoeProductChange();
+    // Trigger price change logic
+    handleRegularShoeSizeChange();
+    handlePTShoeSizeChange();
 }
 
-function handleShoeProductChange() {
-    const itemSelect = document.getElementById('shoe-invoice-item');
-    const sizeSelect = document.getElementById('shoe-invoice-size');
-    if (!itemSelect || !sizeSelect) return;
+function handleRegularShoeSizeChange() {
+    const sizeSelect = document.getElementById('shoe-invoice-regular-size');
+    const priceLabel = document.getElementById('shoe-invoice-regular-price');
+    if (!sizeSelect || !priceLabel) return;
 
-    const selectedItem = itemSelect.value;
-    sizeSelect.innerHTML = '';
-
-    // Get sizes available for this item
-    const sizes = state.shoeStocks
-        .filter(s => s.item_name === selectedItem)
-        .map(s => s.size);
-    
-    // Sort sizes logically: Child sizes (e.g. 7c, 8c... 13c) first, then regular sizes (e.g. 1, 2... 10)
-    const uniqueSizes = [...new Set(sizes)].sort((a, b) => {
-        const lowerA = String(a).toLowerCase().trim();
-        const lowerB = String(b).toLowerCase().trim();
-        
-        const hasCA = lowerA.endsWith('c');
-        const hasCB = lowerB.endsWith('c');
-        
-        if (hasCA && !hasCB) return -1;
-        if (!hasCA && hasCB) return 1;
-        
-        const numA = parseInt(lowerA, 10);
-        const numB = parseInt(lowerB, 10);
-        
-        if (!isNaN(numA) && !isNaN(numB)) {
-            return numA - numB;
-        }
-        
-        return lowerA.localeCompare(lowerB);
-    });
-
-    uniqueSizes.forEach(sz => {
-        const opt = document.createElement('option');
-        opt.value = sz;
-        opt.textContent = sz;
-        sizeSelect.appendChild(opt);
-    });
-
-    // Trigger size change to fetch price
-    handleShoeSizeChange();
-}
-
-function handleShoeSizeChange() {
-    const itemSelect = document.getElementById('shoe-invoice-item');
-    const sizeSelect = document.getElementById('shoe-invoice-size');
-    const priceLabel = document.getElementById('shoe-invoice-price-label');
-    
-    if (!itemSelect || !sizeSelect || !priceLabel) return;
-
-    const selectedItem = itemSelect.value;
     const selectedSize = sizeSelect.value;
-
-    // Find price in shoeStocks
-    const record = state.shoeStocks.find(s => s.item_name === selectedItem && s.size === selectedSize);
+    const record = state.shoeStocks.find(s => s.item_name === 'Shoes' && s.size === selectedSize);
     const price = record ? Number(record.price || 0) : 0.0;
 
     priceLabel.textContent = `₹${price.toFixed(2)}`;
     priceLabel.setAttribute('data-price', price);
 
-    // Update grand total
     updateShoeGrandTotal();
 }
 
-function changeShoeQuantity(delta) {
-    const qtyInput = document.getElementById('shoe-invoice-qty');
-    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
+function handlePTShoeSizeChange() {
+    const sizeSelect = document.getElementById('shoe-invoice-pt-size');
+    const priceLabel = document.getElementById('shoe-invoice-pt-price');
+    if (!sizeSelect || !priceLabel) return;
+
+    const selectedSize = sizeSelect.value;
+    const record = state.shoeStocks.find(s => s.item_name === 'PT Shoes' && s.size === selectedSize);
+    const price = record ? Number(record.price || 0) : 0.0;
+
+    priceLabel.textContent = `₹${price.toFixed(2)}`;
+    priceLabel.setAttribute('data-price', price);
+
+    updateShoeGrandTotal();
+}
+
+function changeRegularQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-regular-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-regular-pending-qty');
     if (!qtyInput) return;
 
-    let qty = parseInt(qtyInput.value, 10) || 1;
-    qty = Math.max(1, qty + delta);
+    let qty = parseInt(qtyInput.value, 10) || 0;
+    qty = Math.max(0, qty + delta);
     qtyInput.value = qty;
 
-    // Cap pending quantity to the new total quantity
+    // Cap pending quantity to new total quantity
     if (pendingQtyInput) {
         let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
         if (pendingQty > qty) {
@@ -5455,48 +5453,127 @@ function changeShoeQuantity(delta) {
     updateShoeGrandTotal();
 }
 
-function changeShoePendingQuantity(delta) {
-    const qtyInput = document.getElementById('shoe-invoice-qty');
-    const pendingQtyInput = document.getElementById('shoe-invoice-pending-qty');
+function changeRegularPendingQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-regular-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-regular-pending-qty');
     if (!qtyInput || !pendingQtyInput) return;
 
-    const totalQty = parseInt(qtyInput.value, 10) || 1;
+    const totalQty = parseInt(qtyInput.value, 10) || 0;
+    if (totalQty <= 0) return;
+
+    let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
+    pendingQty = Math.max(0, Math.min(totalQty, pendingQty + delta));
+    pendingQtyInput.value = pendingQty;
+}
+
+function changePTQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-pt-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-pt-pending-qty');
+    if (!qtyInput) return;
+
+    let qty = parseInt(qtyInput.value, 10) || 0;
+    qty = Math.max(0, qty + delta);
+    qtyInput.value = qty;
+
+    // Cap pending quantity to new total quantity
+    if (pendingQtyInput) {
+        let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
+        if (pendingQty > qty) {
+            pendingQtyInput.value = qty;
+        }
+    }
+
+    updateShoeGrandTotal();
+}
+
+function changePTPendingQuantity(delta) {
+    const qtyInput = document.getElementById('shoe-invoice-pt-qty');
+    const pendingQtyInput = document.getElementById('shoe-invoice-pt-pending-qty');
+    if (!qtyInput || !pendingQtyInput) return;
+
+    const totalQty = parseInt(qtyInput.value, 10) || 0;
+    if (totalQty <= 0) return;
+
     let pendingQty = parseInt(pendingQtyInput.value, 10) || 0;
     pendingQty = Math.max(0, Math.min(totalQty, pendingQty + delta));
     pendingQtyInput.value = pendingQty;
 }
 
 function updateShoeGrandTotal() {
-    const priceLabel = document.getElementById('shoe-invoice-price-label');
-    const qtyInput = document.getElementById('shoe-invoice-qty');
-    const totalLabel = document.getElementById('shoe-invoice-total-label');
+    const regPriceLabel = document.getElementById('shoe-invoice-regular-price');
+    const regQtyInput = document.getElementById('shoe-invoice-regular-qty');
+    const regTotalLabel = document.getElementById('shoe-invoice-regular-total');
 
-    if (!priceLabel || !qtyInput || !totalLabel) return;
+    const ptPriceLabel = document.getElementById('shoe-invoice-pt-price');
+    const ptQtyInput = document.getElementById('shoe-invoice-pt-qty');
+    const ptTotalLabel = document.getElementById('shoe-invoice-pt-total');
 
-    const price = parseFloat(priceLabel.getAttribute('data-price') || 0);
-    const qty = parseInt(qtyInput.value, 10) || 1;
-    const grandTotal = price * qty;
+    const grandTotalLabel = document.getElementById('shoe-invoice-total-label');
 
-    totalLabel.textContent = `₹${grandTotal.toFixed(2)}`;
+    let regTotal = 0;
+    if (regPriceLabel && regQtyInput) {
+        const price = parseFloat(regPriceLabel.getAttribute('data-price') || 0);
+        const qty = parseInt(regQtyInput.value, 10) || 0;
+        regTotal = price * qty;
+        if (regTotalLabel) regTotalLabel.textContent = `₹${regTotal.toFixed(2)}`;
+    }
+
+    let ptTotal = 0;
+    if (ptPriceLabel && ptQtyInput) {
+        const price = parseFloat(ptPriceLabel.getAttribute('data-price') || 0);
+        const qty = parseInt(ptQtyInput.value, 10) || 0;
+        ptTotal = price * qty;
+        if (ptTotalLabel) ptTotalLabel.textContent = `₹${ptTotal.toFixed(2)}`;
+    }
+
+    const grandTotal = regTotal + ptTotal;
+    if (grandTotalLabel) grandTotalLabel.textContent = `₹${grandTotal.toFixed(2)}`;
 }
 
 function generateShoeInvoice(isDraft = false) {
     const studentId = document.getElementById('shoe-invoice-student-id').value;
-    const itemName = document.getElementById('shoe-invoice-item').value;
-    const size = document.getElementById('shoe-invoice-size').value;
-    const qty = parseInt(document.getElementById('shoe-invoice-qty').value, 10) || 1;
-    const pendingQty = parseInt(document.getElementById('shoe-invoice-pending-qty').value, 10) || 0;
-    const priceLabel = document.getElementById('shoe-invoice-price-label');
-    const price = priceLabel ? parseFloat(priceLabel.getAttribute('data-price') || 0) : 0;
+    
+    const regQty = parseInt(document.getElementById('shoe-invoice-regular-qty').value, 10) || 0;
+    const regPending = parseInt(document.getElementById('shoe-invoice-regular-pending-qty').value, 10) || 0;
+    const regSize = document.getElementById('shoe-invoice-regular-size').value;
+    const regPrice = parseFloat(document.getElementById('shoe-invoice-regular-price').getAttribute('data-price') || 0);
 
-    if (isDraft && pendingQty <= 0) {
-        showToast('Please set pending quantity to at least 1 to save as draft', 'warning');
+    const ptQty = parseInt(document.getElementById('shoe-invoice-pt-qty').value, 10) || 0;
+    const ptPending = parseInt(document.getElementById('shoe-invoice-pt-pending-qty').value, 10) || 0;
+    const ptSize = document.getElementById('shoe-invoice-pt-size').value;
+    const ptPrice = parseFloat(document.getElementById('shoe-invoice-pt-price').getAttribute('data-price') || 0);
+
+    if (regQty === 0 && ptQty === 0) {
+        showToast('Please select at least 1 shoe quantity to generate invoice', 'warning');
         return;
     }
 
-    if (!studentId || !itemName || !size) {
-        showToast('Please select all invoice options', 'error');
-        return;
+    if (isDraft) {
+        const totalPending = regPending + ptPending;
+        if (totalPending <= 0) {
+            showToast('Please set pending quantity to at least 1 to save as draft', 'warning');
+            return;
+        }
+    }
+
+    const items = [];
+    if (regQty > 0) {
+        items.push({
+            item_name: 'Shoes',
+            size: regSize,
+            quantity: regQty,
+            pending_quantity: regPending,
+            unit_price: regPrice
+        });
+    }
+    if (ptQty > 0) {
+        items.push({
+            item_name: 'PT Shoes',
+            size: ptSize,
+            quantity: ptQty,
+            pending_quantity: ptPending,
+            unit_price: ptPrice
+        });
     }
 
     const btn = isDraft ? document.getElementById('btn-draft-shoe-invoice') : document.getElementById('btn-submit-shoe-invoice');
@@ -5505,11 +5582,7 @@ function generateShoeInvoice(isDraft = false) {
     const payload = {
         school_id: state.activeSchool.id,
         student_id: studentId,
-        item_name: itemName,
-        size: size,
-        quantity: qty,
-        pending_quantity: pendingQty,
-        unit_price: price,
+        items: items,
         status: isDraft ? 'Draft' : 'Paid',
         created_by: state.user?.username || state.user?.email || 'Staff'
     };
@@ -5540,6 +5613,16 @@ function generateShoeInvoice(isDraft = false) {
         showToast('Connection error while generating shoe invoice', 'error');
     });
 }
+
+// Expose shoe billing functions globally for inline HTML event handling
+window.openCreateShoeInvoiceModal = openCreateShoeInvoiceModal;
+window.handleRegularShoeSizeChange = handleRegularShoeSizeChange;
+window.handlePTShoeSizeChange = handlePTShoeSizeChange;
+window.changeRegularQuantity = changeRegularQuantity;
+window.changeRegularPendingQuantity = changeRegularPendingQuantity;
+window.changePTQuantity = changePTQuantity;
+window.changePTPendingQuantity = changePTPendingQuantity;
+window.generateShoeInvoice = generateShoeInvoice;
 
 function loadShoeInvoices() {
     if (!state.activeSchool?.id) return;

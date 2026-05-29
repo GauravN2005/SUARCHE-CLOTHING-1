@@ -1046,63 +1046,111 @@
     <!-- PAGE X: Create Shoe Invoice Modal -->
     <div id="create-shoe-invoice-modal" class="modal hidden">
         <div class="modal-overlay" onclick="closeModal('create-shoe-invoice-modal')"></div>
-        <div class="modal-content card slide-up" style="max-width: 500px;">
+        <div class="modal-content card slide-up" style="max-width: 700px;">
             <div class="modal-header">
                 <h3 id="shoe-invoice-student-name">Create Shoe Invoice</h3>
                 <button class="btn-icon" onclick="closeModal('create-shoe-invoice-modal')"><i class="ph ph-x"></i></button>
             </div>
-            <div class="modal-body">
+            <div class="modal-body" style="padding: 1.5rem;">
                 <!-- Selected student reference -->
                 <input type="hidden" id="shoe-invoice-student-id">
 
-                <!-- Shoe Item Selection -->
-                <div class="form-group mb-3">
-                    <label class="form-label font-medium mb-1" style="display: block; margin-bottom: 4px;">Select Shoe Type</label>
-                    <select id="shoe-invoice-item" class="form-control" onchange="handleShoeProductChange()" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid var(--border-color);">
-                        <!-- Dynamic items -->
-                    </select>
-                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 1.5rem;" class="shoe-cards-container">
+                    
+                    <!-- Card 1: Regular Shoes -->
+                    <div class="card p-md border" style="border: 1px solid var(--border-color); border-radius: 8px; padding: 1.2rem; background-color: var(--bg-light); box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                        <h4 style="margin-top: 0; margin-bottom: 0.75rem; color: var(--teal); display: flex; align-items: center; gap: 6px;"><i class="ph ph-sneaker"></i> Regular Shoes</h4>
+                        
+                        <div class="form-group mb-3">
+                            <label class="form-label text-xs text-muted mb-1" style="display: block; margin-bottom: 4px;">Select Size</label>
+                            <select id="shoe-invoice-regular-size" class="form-control" onchange="handleRegularShoeSizeChange()" style="width: 100%; padding: 6px; border-radius: 4px; border: 1px solid var(--border-color);">
+                                <!-- Dynamic sizes -->
+                            </select>
+                        </div>
 
-                <!-- Shoe Size Selection -->
-                <div class="form-group mb-3">
-                    <label class="form-label font-medium mb-1" style="display: block; margin-bottom: 4px;">Select Size</label>
-                    <select id="shoe-invoice-size" class="form-control" onchange="handleShoeSizeChange()" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid var(--border-color);">
-                        <!-- Dynamic sizes -->
-                    </select>
-                </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Unit Price:</span>
+                            <span class="font-bold" id="shoe-invoice-regular-price" data-price="0">₹0.00</span>
+                        </div>
 
-                <!-- Price and Qty Card -->
-                <div class="card p-md mb-4 bg-light border" style="background-color: var(--bg-light); border: 1px solid var(--border-color); border-radius: 8px; padding: 1.2rem; margin-top: 1rem; margin-bottom: 1.5rem;">
-                    <div class="flex-between mb-3" style="display: flex; justify-content: space-between; margin-bottom: 10px;">
-                        <span class="text-muted font-medium">Unit Price:</span>
-                        <span class="font-bold text-lg" id="shoe-invoice-price-label">₹0.00</span>
-                    </div>
+                        <!-- Quantity counter -->
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Quantity:</span>
+                            <div style="display: flex; align-items: center; gap: 0.25rem;">
+                                <button class="btn btn-outline" style="padding: 2px 8px; font-size: 0.8rem; font-weight: bold; border-radius: 4px;" onclick="changeRegularQuantity(-1)">-</button>
+                                <input type="number" id="shoe-invoice-regular-qty" value="0" min="0" readonly style="width: 40px; text-align: center; font-size: 0.9rem; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 2px;">
+                                <button class="btn btn-outline" style="padding: 2px 8px; font-size: 0.8rem; font-weight: bold; border-radius: 4px;" onclick="changeRegularQuantity(1)">+</button>
+                            </div>
+                        </div>
 
-                    <!-- Quantity counter -->
-                    <div class="flex-between mb-3" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                        <span class="text-muted font-medium">Quantity:</span>
-                        <div class="quantity-counter" style="display: flex; align-items: center; gap: 0.5rem;">
-                            <button class="btn btn-outline" style="padding: 4px 12px; font-weight: bold; border-radius: 4px;" onclick="changeShoeQuantity(-1)">-</button>
-                            <input type="number" id="shoe-invoice-qty" value="1" min="1" readonly style="width: 50px; text-align: center; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 4px;">
-                            <button class="btn btn-outline" style="padding: 4px 12px; font-weight: bold; border-radius: 4px;" onclick="changeShoeQuantity(1)">+</button>
+                        <!-- Pending Quantity counter -->
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Pending:</span>
+                            <div style="display: flex; align-items: center; gap: 0.25rem;">
+                                <button class="btn btn-outline" style="padding: 1px 6px; font-size: 0.75rem; font-weight: bold; border-radius: 4px;" onclick="changeRegularPendingQuantity(-1)">-</button>
+                                <input type="number" id="shoe-invoice-regular-pending-qty" value="0" min="0" readonly style="width: 40px; text-align: center; font-size: 0.85rem; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 2px;">
+                                <button class="btn btn-outline" style="padding: 1px 6px; font-size: 0.75rem; font-weight: bold; border-radius: 4px;" onclick="changeRegularPendingQuantity(1)">+</button>
+                            </div>
+                        </div>
+
+                        <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 0.5rem 0;">
+
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span class="font-bold text-sm text-muted">Total:</span>
+                            <span class="font-bold text-teal" id="shoe-invoice-regular-total" style="color: var(--teal);">₹0.00</span>
                         </div>
                     </div>
 
-                    <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 0.75rem 0;">
-
-                    <div class="flex-between" style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
-                        <span class="font-bold text-teal">Grand Total:</span>
-                        <span class="font-bold text-xl text-teal" id="shoe-invoice-total-label" style="color: var(--teal); font-size: 1.3rem;">₹0.00</span>
-                    </div>
-
-                    <!-- Option to set pending quantity -->
-                    <div class="flex-between mb-3" style="display: flex; justify-content: space-between; align-items: center; margin-top: 1rem;">
-                        <span class="text-muted font-medium">Pending Quantity:</span>
-                        <div class="quantity-counter" style="display: flex; align-items: center; gap: 0.5rem;">
-                            <button class="btn btn-outline" style="padding: 2px 10px; font-weight: bold; border-radius: 4px;" onclick="changeShoePendingQuantity(-1)">-</button>
-                            <input type="number" id="shoe-invoice-pending-qty" value="0" min="0" readonly style="width: 50px; text-align: center; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 4px;">
-                            <button class="btn btn-outline" style="padding: 2px 10px; font-weight: bold; border-radius: 4px;" onclick="changeShoePendingQuantity(1)">+</button>
+                    <!-- Card 2: PT Shoes -->
+                    <div class="card p-md border" style="border: 1px solid var(--border-color); border-radius: 8px; padding: 1.2rem; background-color: var(--bg-light); box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                        <h4 style="margin-top: 0; margin-bottom: 0.75rem; color: var(--primary); display: flex; align-items: center; gap: 6px;"><i class="ph ph-sneaker"></i> PT Shoes</h4>
+                        
+                        <div class="form-group mb-3">
+                            <label class="form-label text-xs text-muted mb-1" style="display: block; margin-bottom: 4px;">Select Size</label>
+                            <select id="shoe-invoice-pt-size" class="form-control" onchange="handlePTShoeSizeChange()" style="width: 100%; padding: 6px; border-radius: 4px; border: 1px solid var(--border-color);">
+                                <!-- Dynamic sizes -->
+                            </select>
                         </div>
+
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Unit Price:</span>
+                            <span class="font-bold" id="shoe-invoice-pt-price" data-price="0">₹0.00</span>
+                        </div>
+
+                        <!-- Quantity counter -->
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Quantity:</span>
+                            <div style="display: flex; align-items: center; gap: 0.25rem;">
+                                <button class="btn btn-outline" style="padding: 2px 8px; font-size: 0.8rem; font-weight: bold; border-radius: 4px;" onclick="changePTQuantity(-1)">-</button>
+                                <input type="number" id="shoe-invoice-pt-qty" value="0" min="0" readonly style="width: 40px; text-align: center; font-size: 0.9rem; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 2px;">
+                                <button class="btn btn-outline" style="padding: 2px 8px; font-size: 0.8rem; font-weight: bold; border-radius: 4px;" onclick="changePTQuantity(1)">+</button>
+                            </div>
+                        </div>
+
+                        <!-- Pending Quantity counter -->
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span class="text-muted text-sm">Pending:</span>
+                            <div style="display: flex; align-items: center; gap: 0.25rem;">
+                                <button class="btn btn-outline" style="padding: 1px 6px; font-size: 0.75rem; font-weight: bold; border-radius: 4px;" onclick="changePTPendingQuantity(-1)">-</button>
+                                <input type="number" id="shoe-invoice-pt-pending-qty" value="0" min="0" readonly style="width: 40px; text-align: center; font-size: 0.85rem; font-weight: bold; border: 1px solid var(--border-color); border-radius: 4px; padding: 2px;">
+                                <button class="btn btn-outline" style="padding: 1px 6px; font-size: 0.75rem; font-weight: bold; border-radius: 4px;" onclick="changePTPendingQuantity(1)">+</button>
+                            </div>
+                        </div>
+
+                        <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 0.5rem 0;">
+
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span class="font-bold text-sm text-muted">Total:</span>
+                            <span class="font-bold text-primary" id="shoe-invoice-pt-total" style="color: var(--primary);">₹0.00</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Grand Total Summary Card -->
+                <div class="card p-md mb-4 bg-light border" style="border: 1px solid var(--border-color); border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; background-color: var(--bg-light);">
+                    <div class="flex-between" style="display: flex; justify-content: space-between; align-items: center;">
+                        <span class="font-bold text-teal text-lg">Grand Total:</span>
+                        <span class="font-bold text-2xl text-teal" id="shoe-invoice-total-label" style="color: var(--teal); font-size: 1.5rem;">₹0.00</span>
                     </div>
                 </div>
 
