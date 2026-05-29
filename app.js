@@ -3519,7 +3519,7 @@ function openAddStudentModal() {
         
         let houses = [];
         if (state.activeSchool?.id === 'b83340e5-e2ba-46e8-ab63-19f343fd3db3') {
-            houses = ['Igneous - R', 'Emerald - G', 'Ventus - Y', 'Aqua - B'];
+            houses = ['Igneous', 'Ventus', 'Aqua', 'Emerald'];
         } else {
             houses = ['Cosmos', 'Oasis', 'Zenith', 'Platinum'];
         }
