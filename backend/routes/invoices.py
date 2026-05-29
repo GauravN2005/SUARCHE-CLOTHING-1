@@ -349,11 +349,25 @@ def _build_lines_from_student_uniform(student_row):
 
 @invoices_bp.route("/invoices/school/<school_id>", methods=["GET"])
 def get_invoices_by_school(school_id):
-    """Get all invoices for a specific school"""
+    """Get all invoices for a specific school using pagination to avoid the 1000 limit"""
     try:
         try:
-            response = supabase.table("invoices").select("*").eq("school_id", school_id).order("created_at", desc=True).execute()
-            invoices = response.data if response.data else []
+            all_invoices = []
+            limit = 1000
+            offset = 0
+            while True:
+                response = supabase.table("invoices")\
+                    .select("*")\
+                    .eq("school_id", school_id)\
+                    .order("created_at", desc=True)\
+                    .range(offset, offset + limit - 1)\
+                    .execute()
+                data = response.data or []
+                all_invoices.extend(data)
+                if len(data) < limit:
+                    break
+                offset += limit
+            invoices = all_invoices
         except Exception as e:
             print(f"Invoices table lookup skipped: {str(e)}")
             invoices = []

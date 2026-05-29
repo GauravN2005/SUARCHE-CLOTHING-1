@@ -1121,19 +1121,29 @@ def create_shoe_invoice():
 
 @schools_bp.route("/stocks/shoes/invoices", methods=["GET"])
 def get_shoe_invoices():
-    """Get all shoe invoices for a school with student info and nested items"""
+    """Get all shoe invoices for a school with student info and nested items using pagination to avoid the 1000 limit"""
     try:
         school_id = request.args.get("school_id")
         if not school_id:
             return jsonify({"success": False, "message": "School ID is required"}), 400
 
-        res = supabase.table("shoe_invoices")\
-            .select("*, student:students(student_name, std), items:shoe_invoice_items(*)")\
-            .eq("school_id", school_id)\
-            .order("created_at", desc=True)\
-            .execute()
+        all_invoices = []
+        limit = 1000
+        offset = 0
+        while True:
+            res = supabase.table("shoe_invoices")\
+                .select("*, student:students(student_name, std), items:shoe_invoice_items(*)")\
+                .eq("school_id", school_id)\
+                .order("created_at", desc=True)\
+                .range(offset, offset + limit - 1)\
+                .execute()
+            data = res.data or []
+            all_invoices.extend(data)
+            if len(data) < limit:
+                break
+            offset += limit
         
-        invoices = res.data or []
+        invoices = all_invoices
         
         # Flatten student info for compatibility with existing UI code
         for inv in invoices:

@@ -100,16 +100,76 @@ def _read_csv_file(file_obj):
             text = raw.decode("latin-1")
     return [row for row in csv.DictReader(io.StringIO(text)) if row]
 
+
+def _read_excel_file(file_obj):
+    """Read an .xlsx file and return list of dict rows keyed by header"""
+    raw = file_obj.read()
+    if not raw:
+        return []
+    try:
+        from openpyxl import load_workbook
+    except Exception:
+        # openpyxl not installed
+        return []
+
+    try:
+        bio = io.BytesIO(raw)
+        wb = load_workbook(filename=bio, data_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            return []
+
+        # find header row (first non-empty)
+        header = None
+        start_idx = 0
+        for i, r in enumerate(rows):
+            if any([c is not None and str(c).strip() != "" for c in r]):
+                header = [str(c).strip() if c is not None else "" for c in r]
+                start_idx = i + 1
+                break
+        if not header:
+            return []
+
+        out = []
+        for r in rows[start_idx:]:
+            if not any([c is not None and str(c).strip() != "" for c in r]):
+                continue
+            row = {}
+            for col_idx, col_name in enumerate(header):
+                key = col_name or f"col_{col_idx}"
+                val = r[col_idx] if col_idx < len(r) else None
+                row[str(key).strip()] = val
+            out.append(row)
+        return out
+    except Exception:
+        return []
+
+
 @students_bp.route("/students/school/<school_id>", methods=["GET"])
 def get_students_by_school(school_id):
-    """Get all students for a specific school"""
+    """Get all students for a specific school using pagination to avoid the 1000 limit"""
     try:
         students_table = _resolve_students_table()
         if not students_table:
             return jsonify({"message": "Students table not found in database"}), 500
 
-        response = supabase.table(students_table).select("*").eq("school_id", school_id).execute()
-        return jsonify(response.data if response.data else []), 200
+        all_students = []
+        limit = 1000
+        offset = 0
+        while True:
+            response = supabase.table(students_table)\
+                .select("*")\
+                .eq("school_id", school_id)\
+                .range(offset, offset + limit - 1)\
+                .execute()
+            data = response.data or []
+            all_students.extend(data)
+            if len(data) < limit:
+                break
+            offset += limit
+
+        return jsonify(all_students), 200
     except Exception as e:
         print(f"Get students error: {str(e)}")
         return jsonify({"message": f"Server error: {str(e)}"}), 500
@@ -241,10 +301,19 @@ def bulk_import_students():
             return jsonify({"message": "Students file is required"}), 400
 
         filename = str(file_obj.filename or "").lower()
-        if not filename.endswith(".csv"):
-            return jsonify({"message": "Bulk import supports CSV only"}), 400
-
-        rows = _read_csv_file(file_obj)
+        rows = []
+        if filename.endswith(".csv"):
+            rows = _read_csv_file(file_obj)
+        elif filename.endswith(".xlsx") or filename.endswith(".xls"):
+            rows = _read_excel_file(file_obj)
+            if not rows:
+                try:
+                    file_obj.stream.seek(0)
+                    rows = _read_csv_file(file_obj)
+                except Exception:
+                    rows = []
+        else:
+            return jsonify({"message": "Bulk import supports CSV or XLSX/XLS only"}), 400
         payload = []
         for row in rows:
             student_name = str(row.get("student_name") or row.get("name") or row.get("Student Name") or "").strip()
