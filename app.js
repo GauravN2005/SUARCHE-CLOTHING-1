@@ -62,12 +62,14 @@ const state = {
     pendingItems: new Set(),
     draftBillsCurrentPage: 1,
     invoiceStatusFilter: 'all',
+    parentsCurrentPage: 1,
 };
 
 let isInvoiceSubmitting = false;
 let pendingStudentFocusId = null;
 const STUDENTS_PER_PAGE = 50;
 const INVOICES_PER_PAGE = 20;
+const PARENTS_PER_PAGE = 10;
 
 const ITEM_ICON_BY_DB_FIELD = {
     shirt: 'img/shirt.png',
@@ -1075,7 +1077,10 @@ function switchNav(target, pushToHistory = true) {
 
     if (target === 'dashboard') updateShoesSectionVisibility();
     if (target === 'students-list') renderStudentsTable(document.getElementById('search-student')?.value || '');
-    if (target === 'parents') renderParentsTable();
+    if (target === 'parents') {
+        state.parentsCurrentPage = 1;
+        renderParentsTable();
+    }
     if (target === 'invoices') fetchInvoices();
     if (target === 'draft-bills') {
         fetchInvoices().finally(() => renderDraftBillsWithPendingItems());
@@ -1361,7 +1366,22 @@ function renderParentsTable() {
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    state.students.forEach(s => {
+    const totalParents = state.students.length;
+    const totalPages = Math.ceil(totalParents / PARENTS_PER_PAGE) || 1;
+
+    // Bound current page
+    if (state.parentsCurrentPage > totalPages) {
+        state.parentsCurrentPage = totalPages;
+    }
+    if (state.parentsCurrentPage < 1) {
+        state.parentsCurrentPage = 1;
+    }
+
+    const startIndex = (state.parentsCurrentPage - 1) * PARENTS_PER_PAGE;
+    const endIndex = startIndex + PARENTS_PER_PAGE;
+    const pageParents = state.students.slice(startIndex, endIndex);
+
+    pageParents.forEach(s => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="font-medium">${s.name}</td>
@@ -1372,6 +1392,60 @@ function renderParentsTable() {
         `;
         tbody.appendChild(tr);
     });
+
+    const paginationContainer = document.getElementById('parents-pagination');
+    if (paginationContainer) {
+        if (totalParents <= PARENTS_PER_PAGE) {
+            paginationContainer.style.display = 'none';
+        } else {
+            paginationContainer.style.display = 'flex';
+            
+            // Build the pagination controls HTML
+            let html = `<div class="premium-pagination">`;
+            
+            // Prev Button
+            const prevDisabled = state.parentsCurrentPage === 1 ? 'disabled' : '';
+            html += `
+                <button class="pag-btn pag-prev" onclick="changeParentsPage(-1)" ${prevDisabled}>
+                    <i class="ph ph-chevron-left"></i> Prev
+                </button>
+            `;
+            
+            // Page Numbers
+            html += `<div class="pag-pages">`;
+            
+            // We want to show buttons from 1 to totalPages
+            for (let i = 1; i <= totalPages; i++) {
+                const activeClass = i === state.parentsCurrentPage ? 'active' : '';
+                html += `
+                    <button class="pag-page ${activeClass}" onclick="goToParentsPage(${i})">${i}</button>
+                `;
+            }
+            
+            html += `</div>`;
+            
+            // Next Button
+            const nextDisabled = state.parentsCurrentPage === totalPages ? 'disabled' : '';
+            html += `
+                <button class="pag-btn pag-next" onclick="changeParentsPage(1)" ${nextDisabled}>
+                    Next <i class="ph ph-chevron-right"></i>
+                </button>
+            `;
+            
+            html += `</div>`;
+            paginationContainer.innerHTML = html;
+        }
+    }
+}
+
+function changeParentsPage(delta) {
+    state.parentsCurrentPage += delta;
+    renderParentsTable();
+}
+
+function goToParentsPage(pageNum) {
+    state.parentsCurrentPage = pageNum;
+    renderParentsTable();
 }
 
 function getLatestInvoiceByStudentId(studentId) {
