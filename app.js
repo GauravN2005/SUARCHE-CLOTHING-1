@@ -2779,6 +2779,59 @@ function exportShoeSalesXls() {
             }
         }
 
+        // Style data rows and highlight pending items
+        const borderThin = {
+            top: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+            bottom: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+            left: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+            right: { style: 'thin', color: { rgb: 'FFE0E0E0' } }
+        };
+
+        for (let r = 2; r < rows.length - 1; r++) {
+            const rowData = rows[r];
+            const isRegPending = String(rowData[6]).includes('Pending');
+            const isPtPending = String(rowData[8]).includes('Pending');
+            const isAnyPending = isRegPending || isPtPending;
+
+            for (let c = 0; c <= 9; c++) {
+                const cellRef = XLSX.utils.encode_cell({ r, c });
+                sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+
+                // Determine alignment based on column type
+                let cellAlignment = { horizontal: 'left', vertical: 'center' };
+                if (c === 0 || c === 2 || c === 3 || c === 6 || c === 8) {
+                    cellAlignment = { horizontal: 'center', vertical: 'center' };
+                } else if (c === 5 || c === 7 || c === 9) {
+                    cellAlignment = { horizontal: 'right', vertical: 'center' };
+                }
+
+                // Default style for data rows
+                let cellStyle = {
+                    alignment: cellAlignment,
+                    border: borderThin,
+                    font: { name: 'Calibri', size: 11, color: { rgb: 'FF333333' } }
+                };
+
+                if (isAnyPending) {
+                    // Soft pastel warn yellow background for the entire row
+                    let bgColor = 'FFFFF9E6'; 
+
+                    // Slightly stronger amber highlight for the specific pending cell
+                    if (isRegPending && (c === 5 || c === 6)) {
+                        bgColor = 'FFFFE599'; 
+                    } else if (isPtPending && (c === 7 || c === 8)) {
+                        bgColor = 'FFFFE599'; 
+                    }
+
+                    cellStyle.fill = { patternType: 'solid', fgColor: { rgb: bgColor } };
+                    cellStyle.font.color = { rgb: 'FF7F6000' }; // Dark gold/amber text for contrast
+                    cellStyle.font.bold = true;
+                }
+
+                sheet[cellRef].s = cellStyle;
+            }
+        }
+
         // Style the TOTAL row at the bottom
         const totalRowIdx = rows.length - 1;
         for (let c = 0; c <= 9; c++) {
