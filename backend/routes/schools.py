@@ -795,8 +795,23 @@ def get_total_sold_report():
         rows_out = []
         sold_by_standard = {std: defaultdict(int) for std in sorted_stds}
 
-        invoice_response = supabase.table("invoices").select("id, student_id, status").eq("school_id", school_id).execute()
-        invoices = invoice_response.data or []
+        all_invoices = []
+        offset = 0
+        limit = 1000
+        while True:
+            invoice_response = (
+                supabase.table("invoices")
+                .select("id, student_id, status")
+                .eq("school_id", school_id)
+                .range(offset, offset + limit - 1)
+                .execute()
+            )
+            data = invoice_response.data or []
+            all_invoices.extend(data)
+            if len(data) < limit:
+                break
+            offset += limit
+        invoices = all_invoices
         paid_invoices = [inv for inv in invoices if str(inv.get("status") or "").strip().lower() == "paid"]
 
         invoice_ids = [str(inv.get("id")).strip() for inv in paid_invoices if inv.get("id") is not None]
@@ -819,7 +834,22 @@ def get_total_sold_report():
 
         if invoice_ids and product_tokens:
             for invoice_batch in _chunked(invoice_ids):
-                item_rows = supabase.table("invoice_items").select("invoice_id, item_name, quantity").in_("invoice_id", invoice_batch).execute().data or []
+                item_rows = []
+                offset = 0
+                limit = 1000
+                while True:
+                    batch_resp = (
+                        supabase.table("invoice_items")
+                        .select("invoice_id, item_name, quantity")
+                        .in_("invoice_id", invoice_batch)
+                        .range(offset, offset + limit - 1)
+                        .execute()
+                    )
+                    chunk_data = batch_resp.data or []
+                    item_rows.extend(chunk_data)
+                    if len(chunk_data) < limit:
+                        break
+                    offset += limit
                 for item in item_rows:
                     invoice_id = str(item.get("invoice_id")).strip()
                     std = invoice_std_map.get(invoice_id)

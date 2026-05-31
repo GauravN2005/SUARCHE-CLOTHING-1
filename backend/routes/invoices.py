@@ -422,8 +422,21 @@ def get_invoices_by_school(school_id):
                 for invoice_chunk in _chunked(unique_invoice_ids, 200):
                     if not invoice_chunk:
                         continue
-                    items_response = supabase.table("invoice_items").select("*").in_("invoice_id", invoice_chunk).execute()
-                    item_rows.extend(items_response.data or [])
+                    offset = 0
+                    limit = 1000
+                    while True:
+                        items_response = (
+                            supabase.table("invoice_items")
+                            .select("*")
+                            .in_("invoice_id", invoice_chunk)
+                            .range(offset, offset + limit - 1)
+                            .execute()
+                        )
+                        chunk_data = items_response.data or []
+                        item_rows.extend(chunk_data)
+                        if len(chunk_data) < limit:
+                            break
+                        offset += limit
 
                 for row in item_rows:
                     invoice_key = str(row.get("invoice_id") or "").strip()
