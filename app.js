@@ -67,7 +67,7 @@ const state = {
 
 let isInvoiceSubmitting = false;
 let pendingStudentFocusId = null;
-const STUDENTS_PER_PAGE = 50;
+const STUDENTS_PER_PAGE = 10;
 const INVOICES_PER_PAGE = 20;
 const PARENTS_PER_PAGE = 10;
 
