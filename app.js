@@ -1400,29 +1400,19 @@ function renderParentsTable() {
         } else {
             paginationContainer.style.display = 'flex';
             
-            // Build the pagination controls HTML
+            // Build the pagination controls HTML exactly as shown in the new mockup screenshot
             let html = `<div class="premium-pagination">`;
             
-            // Prev Button
+            // Previous Button
             const prevDisabled = state.parentsCurrentPage === 1 ? 'disabled' : '';
             html += `
                 <button class="pag-btn pag-prev" onclick="changeParentsPage(-1)" ${prevDisabled}>
-                    <i class="ph ph-chevron-left"></i> Prev
+                    <i class="ph ph-chevron-left"></i> Previous
                 </button>
             `;
             
-            // Page Numbers
-            html += `<div class="pag-pages">`;
-            
-            // We want to show buttons from 1 to totalPages
-            for (let i = 1; i <= totalPages; i++) {
-                const activeClass = i === state.parentsCurrentPage ? 'active' : '';
-                html += `
-                    <button class="pag-page ${activeClass}" onclick="goToParentsPage(${i})">${i}</button>
-                `;
-            }
-            
-            html += `</div>`;
+            // Center Page Info
+            html += `<span class="pag-info">Page ${state.parentsCurrentPage} of ${totalPages}</span>`;
             
             // Next Button
             const nextDisabled = state.parentsCurrentPage === totalPages ? 'disabled' : '';
