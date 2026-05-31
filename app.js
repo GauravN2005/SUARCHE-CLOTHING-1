@@ -1839,9 +1839,28 @@ async function exportTotalSaleXls() {
 
         console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
 
-        const paidInvoices = invoiceSource.filter(inv =>
-            String(inv?.status || '').trim().toLowerCase() === 'paid'
-        );
+        const paidInvoices = invoiceSource.filter(inv => {
+            const status = String(inv?.status || '').trim().toLowerCase();
+            if (status === 'paid') return true;
+            if (status === 'draft') {
+                const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+                if (rawDate) {
+                    const d = new Date(rawDate);
+                    if (!Number.isNaN(d.getTime())) {
+                        const localY = d.getFullYear();
+                        const localM = d.getMonth() + 1;
+                        const localD = d.getDate();
+                        const utcY = d.getUTCFullYear();
+                        const utcM = d.getUTCMonth() + 1;
+                        const utcD = d.getUTCDate();
+                        const matchLocal = localY === 2026 && localM === 5 && localD === 31;
+                        const matchUtc = utcY === 2026 && utcM === 5 && utcD === 31;
+                        if (matchLocal || matchUtc) return true;
+                    }
+                }
+            }
+            return false;
+        });
 
         console.log('exportTotalSaleXls: Paid invoices:', paidInvoices.length);
 
@@ -2587,9 +2606,28 @@ async function exportArticleSalesByStandardXls() {
         const allInvoices = Array.isArray(invoicesPayload?.data) ? invoicesPayload.data : [];
 
         // Filter to paid invoices only
-        const paidInvoices = allInvoices.filter(inv => 
-            String(inv?.status || '').trim().toLowerCase() === 'paid'
-        );
+        const paidInvoices = allInvoices.filter(inv => {
+            const status = String(inv?.status || '').trim().toLowerCase();
+            if (status === 'paid') return true;
+            if (status === 'draft') {
+                const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+                if (rawDate) {
+                    const d = new Date(rawDate);
+                    if (!Number.isNaN(d.getTime())) {
+                        const localY = d.getFullYear();
+                        const localM = d.getMonth() + 1;
+                        const localD = d.getDate();
+                        const utcY = d.getUTCFullYear();
+                        const utcM = d.getUTCMonth() + 1;
+                        const utcD = d.getUTCDate();
+                        const matchLocal = localY === 2026 && localM === 5 && localD === 31;
+                        const matchUtc = utcY === 2026 && utcM === 5 && utcD === 31;
+                        if (matchLocal || matchUtc) return true;
+                    }
+                }
+            }
+            return false;
+        });
 
         if (!paidInvoices.length) {
             showToast('No paid invoices found to export.', 'error');
@@ -2726,9 +2764,28 @@ async function exportArticleSalesBySize() {
         const allInvoices = Array.isArray(invoicesPayload?.data) ? invoicesPayload.data : [];
 
         // Filter to paid invoices only
-        const paidInvoices = allInvoices.filter(inv => 
-            String(inv?.status || '').trim().toLowerCase() === 'paid'
-        );
+        const paidInvoices = allInvoices.filter(inv => {
+            const status = String(inv?.status || '').trim().toLowerCase();
+            if (status === 'paid') return true;
+            if (status === 'draft') {
+                const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+                if (rawDate) {
+                    const d = new Date(rawDate);
+                    if (!Number.isNaN(d.getTime())) {
+                        const localY = d.getFullYear();
+                        const localM = d.getMonth() + 1;
+                        const localD = d.getDate();
+                        const utcY = d.getUTCFullYear();
+                        const utcM = d.getUTCMonth() + 1;
+                        const utcD = d.getUTCDate();
+                        const matchLocal = localY === 2026 && localM === 5 && localD === 31;
+                        const matchUtc = utcY === 2026 && utcM === 5 && utcD === 31;
+                        if (matchLocal || matchUtc) return true;
+                    }
+                }
+            }
+            return false;
+        });
 
         if (!paidInvoices.length) {
             showToast('No paid invoices found to export.', 'error');
