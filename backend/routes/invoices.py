@@ -769,8 +769,8 @@ def create_invoice():
                             item_size=line.get("size"),
                         )
                         if best_match_id:
-                            # Only decrement stock for shipped quantity, not pending
-                            qty_to_decrement = int(line.get("quantity_shipped", line["quantity"]))
+                            # Decrement stock for the full purchased quantity (including pending)
+                            qty_to_decrement = int(line["quantity"])
                             decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + qty_to_decrement
                 except Exception as e:
                     print(f"Stock pre-match error: {str(e)}")

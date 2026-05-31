@@ -1122,8 +1122,8 @@ def create_shoe_invoice():
             }
             supabase.table("shoe_invoice_items").insert(item_payload).execute()
 
-            # Decrement stock in shoe_stocks (ONLY if status is NOT Draft and shipped_qty > 0)
-            if status.lower() != "draft" and shipped_qty > 0:
+            # Decrement stock in shoe_stocks (ONLY if status is NOT Draft and it_qty > 0)
+            if status.lower() != "draft" and it_qty > 0:
                 try:
                     stock_record = supabase.table("shoe_stocks")\
                         .select("id, stock")\
@@ -1135,7 +1135,7 @@ def create_shoe_invoice():
                     if stock_record.data:
                         rec = stock_record.data[0]
                         current_stock = int(rec.get("stock", 0))
-                        new_stock = max(0, current_stock - shipped_qty)
+                        new_stock = max(0, current_stock - it_qty)
                         supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
                 except Exception as ex:
                     print(f"[SHOE INVOICE] Stock decrement error for {it_name}: {ex}")
