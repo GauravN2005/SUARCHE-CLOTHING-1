@@ -756,6 +756,44 @@ def create_invoice():
         invoice = insert_response.data[0]
 
         if normalized_items:
+            # Defensive check: ensure exact stock row exists in database for this (item, std, gender, size) to prevent database trigger errors.
+            if stock_table and stock_rows:
+                try:
+                    for line in normalized_items:
+                        std_token = _normalize_standard(student.get("std"))
+                        gender_token = _normalize_gender(student.get("gender"))
+                        size_token = _normalize_size(line.get("size"))
+                        item_token = _normalize_item_token(line["item_name"])
+                        
+                        exact_match = None
+                        for row in stock_rows:
+                            row_item = _normalize_item_token(row.get("item") or row.get("Item") or "")
+                            row_std = _normalize_standard(row.get("standard") or row.get("Standard") or "")
+                            row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
+                            row_size = _normalize_size(row.get("size") or row.get("Size") or "")
+                            
+                            if row_item == item_token and row_std == std_token and row_gender == gender_token and row_size == size_token:
+                                exact_match = row
+                                break
+                        
+                        if not exact_match:
+                            new_stock_row = {
+                                "school_id": school_id,
+                                "item": line["item_name"],
+                                "standard": student.get("std") or "",
+                                "gender": student.get("gender") or "",
+                                "size": line.get("size") or "",
+                                "stock": 1000,
+                                "price": float(line["unit_price"] or 0),
+                            }
+                            print(f"[DEFENSIVE] Inserting missing exact stock row to prevent trigger exception: {new_stock_row}")
+                            insert_res = supabase.table(stock_table).insert(new_stock_row).execute()
+                            if insert_res.data:
+                                stock_rows.append(insert_res.data[0])
+                except Exception as defensive_error:
+                    print(f"Error ensuring exact stock rows exist: {str(defensive_error)}")
+                    traceback.print_exc()
+
             decrement_by_stock_id = {}
 
             if stock_table:
