@@ -2188,6 +2188,104 @@ async function exportTotalSaleXls() {
                 }
             }
 
+            // Style data rows and highlight pending items
+            const borderThin = {
+                top: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                bottom: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                left: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                right: { style: 'thin', color: { rgb: 'FFE0E0E0' } }
+            };
+
+            for (let r = 2; r < rows.length; r++) {
+                const rowData = rows[r];
+                if (!rowData || !rowData[0] || rowData[0] === 'TOTAL' || rowData[0] === '') {
+                    if (rowData && rowData[0] === 'TOTAL') {
+                        for (let c = 0; c <= headerRange.e.c; c++) {
+                            const cellRef = XLSX.utils.encode_cell({ r, c });
+                            sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            sheet[cellRef].s = {
+                                font: { bold: true, name: 'Calibri', size: 11 },
+                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2 ? 'right' : 'center') },
+                                border: {
+                                    top: { style: 'thin', color: { rgb: 'FF000000' } },
+                                    bottom: { style: 'double', color: { rgb: 'FF000000' } }
+                                }
+                            };
+                        }
+                    }
+                    continue;
+                }
+
+                const inv = cashInvoices[r - 2];
+                if (!inv) continue;
+
+                const invoiceId = String(inv?.id || '').trim();
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const isInvDraft = String(inv.status || '').toLowerCase() === 'draft';
+                const hasPendingItems = detailedItems.some(item => {
+                    const raw = item?.is_pending;
+                    const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                    const explicitPending = Number(item?.quantity_pending || 0) > 0;
+                    return inferredPending || explicitPending;
+                });
+                const isAnyPending = isInvDraft || hasPendingItems;
+
+                for (let c = 0; c <= headerRange.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+
+                    let cellAlignment = { horizontal: 'center', vertical: 'center' };
+                    if (c === 1 || c === 4) {
+                        cellAlignment = { horizontal: 'left', vertical: 'center' };
+                    } else if (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2) {
+                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    }
+
+                    if (c >= 5 && c < headerRange.e.c - 2) {
+                        const isQtyCol = (c - 5) % 2 === 0;
+                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    }
+
+                    let cellStyle = {
+                        alignment: cellAlignment,
+                        border: borderThin,
+                        font: { name: 'Calibri', size: 11, color: { rgb: 'FF333333' } }
+                    };
+
+                    if (isAnyPending) {
+                        let bgColor = 'FFFFF9E6'; 
+
+                        if (c >= 5 && c < headerRange.e.c - 2) {
+                            const colIdx = Math.floor((c - 5) / 2);
+                            const articleName = articleColumns[colIdx];
+                            const articleNorm = normalizeItemKey(articleName);
+                            
+                            const itemsForArticle = detailedItems.filter(it => {
+                                const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                                const nm = normalizeItemKey(nmRaw);
+                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                            });
+                            const isThisArticlePending = itemsForArticle.some(it => {
+                                const raw = it?.is_pending;
+                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
+                                return inferredPending || explicitPending;
+                            });
+
+                            if (isThisArticlePending) {
+                                bgColor = 'FFFFE599'; 
+                            }
+                        }
+
+                        cellStyle.fill = { patternType: 'solid', fgColor: { rgb: bgColor } };
+                        cellStyle.font.color = { rgb: 'FF7F6000' };
+                        cellStyle.font.bold = true;
+                    }
+
+                    sheet[cellRef].s = cellStyle;
+                }
+            }
+
             // Set reasonable column widths
             sheet['!cols'] = Array(headerRange.e.c - headerRange.s.c + 1).fill({ wch: 14 });
 
@@ -2339,6 +2437,104 @@ async function exportTotalSaleXls() {
                     }
                 }
             }
+            // Style data rows and highlight pending items
+            const borderThin = {
+                top: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                bottom: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                left: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                right: { style: 'thin', color: { rgb: 'FFE0E0E0' } }
+            };
+
+            for (let r = 2; r < rows.length; r++) {
+                const rowData = rows[r];
+                if (!rowData || !rowData[0] || rowData[0] === 'TOTAL' || rowData[0] === '') {
+                    if (rowData && rowData[0] === 'TOTAL') {
+                        for (let c = 0; c <= headerRange2.e.c; c++) {
+                            const cellRef = XLSX.utils.encode_cell({ r, c });
+                            sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            sheet[cellRef].s = {
+                                font: { bold: true, name: 'Calibri', size: 11 },
+                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2 ? 'right' : 'center') },
+                                border: {
+                                    top: { style: 'thin', color: { rgb: 'FF000000' } },
+                                    bottom: { style: 'double', color: { rgb: 'FF000000' } }
+                                }
+                            };
+                        }
+                    }
+                    continue;
+                }
+
+                const inv = onlineInvoices[r - 2];
+                if (!inv) continue;
+
+                const invoiceId = String(inv?.id || '').trim();
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const isInvDraft = String(inv.status || '').toLowerCase() === 'draft';
+                const hasPendingItems = detailedItems.some(item => {
+                    const raw = item?.is_pending;
+                    const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                    const explicitPending = Number(item?.quantity_pending || 0) > 0;
+                    return inferredPending || explicitPending;
+                });
+                const isAnyPending = isInvDraft || hasPendingItems;
+
+                for (let c = 0; c <= headerRange2.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+
+                    let cellAlignment = { horizontal: 'center', vertical: 'center' };
+                    if (c === 1 || c === 4) {
+                        cellAlignment = { horizontal: 'left', vertical: 'center' };
+                    } else if (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2) {
+                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    }
+
+                    if (c >= 5 && c < headerRange2.e.c - 2) {
+                        const isQtyCol = (c - 5) % 2 === 0;
+                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    }
+
+                    let cellStyle = {
+                        alignment: cellAlignment,
+                        border: borderThin,
+                        font: { name: 'Calibri', size: 11, color: { rgb: 'FF333333' } }
+                    };
+
+                    if (isAnyPending) {
+                        let bgColor = 'FFFFF9E6'; 
+
+                        if (c >= 5 && c < headerRange2.e.c - 2) {
+                            const colIdx = Math.floor((c - 5) / 2);
+                            const articleName = articleColumns[colIdx];
+                            const articleNorm = normalizeItemKey(articleName);
+                            
+                            const itemsForArticle = detailedItems.filter(it => {
+                                const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                                const nm = normalizeItemKey(nmRaw);
+                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                            });
+                            const isThisArticlePending = itemsForArticle.some(it => {
+                                const raw = it?.is_pending;
+                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
+                                return inferredPending || explicitPending;
+                            });
+
+                            if (isThisArticlePending) {
+                                bgColor = 'FFFFE599'; 
+                            }
+                        }
+
+                        cellStyle.fill = { patternType: 'solid', fgColor: { rgb: bgColor } };
+                        cellStyle.font.color = { rgb: 'FF7F6000' };
+                        cellStyle.font.bold = true;
+                    }
+
+                    sheet[cellRef].s = cellStyle;
+                }
+            }
+
             sheet['!cols'] = Array(headerRange2.e.c - headerRange2.s.c + 1).fill({ wch: 14 });
 
             XLSX.utils.book_append_sheet(book, sheet, 'Online Sales');
