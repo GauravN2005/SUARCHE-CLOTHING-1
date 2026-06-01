@@ -2622,6 +2622,734 @@ async function exportTotalSaleXls() {
     }
 }
 
+async function exportDraftSaleXls() {
+    try {
+        if (typeof XLSX === 'undefined') {
+            showToast('XLS export library not loaded.', 'error');
+            console.error('exportDraftSaleXls: XLSX library not found');
+            return;
+        }
+
+        if (!state.activeSchool?.id) {
+            showToast('Select a school first.', 'error');
+            console.error('exportDraftSaleXls: No active school');
+            return;
+        }
+
+        console.log('exportDraftSaleXls: Starting for school', state.activeSchool?.id);
+        showToast('Preparing draft export...', 'info');
+
+        let invoiceSource = Array.isArray(state.invoices) ? [...state.invoices] : [];
+
+        try {
+            const response = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}`);
+            if (response.ok) {
+                const payload = await response.json();
+                if (Array.isArray(payload?.data)) {
+                    invoiceSource = payload.data;
+                }
+            } else {
+                console.warn('exportDraftSaleXls: Invoice list request failed, using cached invoices instead', response.status);
+            }
+        } catch (error) {
+            console.warn('exportDraftSaleXls: Falling back to cached invoice list for export', error);
+        }
+
+        console.log('exportDraftSaleXls: Total invoices fetched:', invoiceSource.length);
+
+        const draftInvoices = invoiceSource.filter(inv =>
+            String(inv?.status || '').trim().toLowerCase() === 'draft'
+        );
+
+        console.log('exportDraftSaleXls: Draft invoices:', draftInvoices.length);
+
+        if (!draftInvoices.length) {
+            showToast('No draft invoices found to export.', 'warning');
+            console.error('exportDraftSaleXls: No draft invoices found');
+            return;
+        }
+
+        console.log('exportDraftSaleXls: Processing export logic...');
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        console.log('exportDraftSaleXls: Filename will be:', `${schoolName}_draft_sale_${dateText}.xlsx`);
+
+        const getInvoiceSaleTimestamp = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return 0;
+            const parsed = new Date(rawDate);
+            return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+        };
+
+        const sortBySaleDate = (items) => {
+            return [...items].sort((a, b) => getInvoiceSaleTimestamp(a) - getInvoiceSaleTimestamp(b));
+        };
+
+        const toQtyNumber = (value) => {
+            const parsed = Number(value);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        };
+
+        const extractSummaryArticleQtyMap = (inv) => {
+            const summaryFieldToArticleName = {
+                belt: 'Belt',
+                shirt: 'Shirt',
+                boy_shirt: 'Boy Shirt',
+                girl_shirt: 'Girl Shirt',
+                hair_band: 'Hair Band',
+                hair_belt: 'Hair Belt',
+                pant: 'Pant',
+                pina: 'Pina',
+                pt_socks: 'Pt Socks',
+                pt_suit: 'Pt Suit',
+                socks: 'Socks',
+                tie: 'Tie',
+            };
+
+            const map = {};
+            Object.entries(summaryFieldToArticleName).forEach(([fieldName, articleName]) => {
+                const qty = toQtyNumber(inv?.[fieldName]);
+                if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+            });
+
+            const itemSummary = inv?.item_summary && typeof inv.item_summary === 'object' ? inv.item_summary : {};
+            Object.entries(itemSummary).forEach(([articleName, qtyValue]) => {
+                const qty = toQtyNumber(qtyValue);
+                if (qty > 0) map[articleName] = (map[articleName] || 0) + qty;
+            });
+
+            return map;
+        };
+
+        const knownArticleColumns = [
+            'Belt',
+            'Shirt',
+            'Boy Shirt',
+            'Girl Shirt',
+            'Hair Band',
+            'Hair Belt',
+            'Pant',
+            'Pina',
+            'Pt Socks',
+            'Pt Suit',
+            'Socks',
+            'Tie',
+        ];
+
+        const invoiceArticlesById = new Map();
+        draftInvoices.forEach((inv) => {
+            const invoiceId = String(inv?.id || '').trim();
+            if (!invoiceId) return;
+            invoiceArticlesById.set(invoiceId, extractSummaryArticleQtyMap(inv));
+        });
+
+        // Fetch detailed invoice items for size-level export (Qty + Size columns)
+        const invoiceDetailsById = new Map();
+        try {
+            const detailPromises = draftInvoices.map(inv =>
+                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
+                    .then(res => res.json())
+                    .then(payload => Array.isArray(payload?.items) ? payload.items : [])
+                    .catch(err => {
+                        console.warn('exportDraftSaleXls: failed to fetch details for invoice', inv.id, err);
+                        return [];
+                    })
+            );
+            const detailResults = await Promise.all(detailPromises);
+            draftInvoices.forEach((inv, idx) => {
+                const items = Array.isArray(detailResults[idx]) ? detailResults[idx] : [];
+                invoiceDetailsById.set(String(inv.id), items);
+            });
+        } catch (err) {
+            console.warn('exportDraftSaleXls: error fetching invoice details', err);
+        }
+
+        const getInvoiceUserLabel = (inv) => {
+            const rawUser = String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim();
+            return formatUserLabel(rawUser);
+        };
+
+        const getInvoiceSaleDateLabel = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return '-';
+            const parsed = new Date(rawDate);
+            if (!Number.isNaN(parsed.getTime())) {
+                return parsed.toLocaleDateString('en-IN');
+            }
+            return String(rawDate);
+        };
+
+        const getInvoiceStudentStandardLabel = (inv) => {
+            return String(inv?.student_std || inv?.std || inv?.student_class || '-');
+        };
+
+        const buildArticleColumnsForInvoices = (invoices) => {
+            // Use a normalized-key map to dedupe similar item names (e.g. "Pt Suit" variants)
+            const normMap = new Map();
+            knownArticleColumns.forEach((name) => {
+                const key = normalizeItemKey(name);
+                if (!normMap.has(key)) normMap.set(key, name);
+            });
+
+            invoices.forEach((inv) => {
+                const invoiceId = String(inv?.id || '').trim();
+                const articleQtyMap = invoiceArticlesById.get(invoiceId) || {};
+                Object.keys(articleQtyMap).forEach((name) => {
+                    const key = normalizeItemKey(name);
+                    if (!normMap.has(key)) normMap.set(key, String(name).trim() || name);
+                });
+
+                // also include item names found in detailed items
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                detailedItems.forEach(it => {
+                    const raw = String(it?.item_name || it?.dress || '').trim();
+                    if (!raw) return;
+                    const key = normalizeItemKey(raw);
+                    if (!normMap.has(key)) normMap.set(key, raw);
+                });
+            });
+
+            return Array.from(normMap.values()).sort((a, b) => a.localeCompare(b));
+        };
+
+        const cashInvoices = sortBySaleDate(
+            draftInvoices.filter(inv => String(inv?.payment_mode || 'cash').toLowerCase() !== 'online')
+        );
+        const onlineInvoices = sortBySaleDate(
+            draftInvoices.filter(inv => String(inv?.payment_mode || '').toLowerCase() === 'online')
+        );
+
+        const book = XLSX.utils.book_new();
+        let sheetsAdded = 0;
+
+        console.log('exportDraftSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
+
+        // Build the allowed article set from the current school's catalog so exports only
+        // contain items that belong to the active school.
+        const allowedArticleSet = new Set();
+        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
+            const itemName = String(item?.name || '').trim();
+            const dbField = String(item?.dbField || item?.db_field || '').trim();
+            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+        });
+
+        if (!allowedArticleSet.size && state.activeSchool?.id) {
+            try {
+                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
+                if (catalogResp.ok) {
+                    const catalogPayload = await catalogResp.json();
+                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
+                    catalogItems.forEach((item) => {
+                        const itemName = String(item?.name || item?.item_name || '').trim();
+                        const dbField = String(item?.dbField || item?.db_field || '').trim();
+                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+                    });
+                }
+            } catch (err) {
+                console.warn('exportDraftSaleXls: Error loading active catalog', err);
+            }
+        }
+
+        const formatSizeAggregate = (itemsForArticle) => {
+            const sizeMap = {};
+            itemsForArticle.forEach(it => {
+                const size = String(it?.size || '-').trim() || '-';
+                const qty = Number(it?.quantity || it?.qty || 0) || 0;
+                if (!sizeMap[size]) sizeMap[size] = 0;
+                sizeMap[size] += qty;
+            });
+            const entries = Object.entries(sizeMap).filter(([, q]) => q > 0);
+            if (!entries.length) return '-';
+            return entries.map(([s]) => s).join(', ');
+        };
+
+        if (cashInvoices.length) {
+            let articleColumns = buildArticleColumnsForInvoices(cashInvoices);
+            if (allowedArticleSet.size) {
+                articleColumns = articleColumns.filter(name => {
+                    const lname = normalizeItemKey(name);
+                    return allowedArticleSet.has(lname);
+                });
+                console.log('exportDraftSaleXls: Filtered Cash articleColumns to active catalog:', articleColumns);
+            }
+
+            // Build two-row header: top row with article categories (merged), second row with Qty/Size labels
+            const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            articleColumns.forEach(name => {
+                topHeader.push(name);
+                topHeader.push('');
+                subHeader.push(`${name} Qty`);
+                subHeader.push(`${name} Size`);
+            });
+            topHeader.push('Total Amount', 'Status', 'Payment Mode');
+            subHeader.push('Total Amount', 'Status', 'Payment Mode');
+
+            const rows = [topHeader, subHeader];
+            let grandTotal = 0;
+            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+
+            cashInvoices.forEach(inv => {
+                const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
+                grandTotal += amount;
+                let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
+                if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+                const invoiceId = String(inv?.id || '').trim();
+
+                // Use detailed items when available, fallback to summary map
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+
+                const articleValues = articleColumns.flatMap((name) => {
+                    const nameNorm = normalizeItemKey(name);
+                    // match items by normalized name against item.item_name or dress
+                    const itemsForArticle = detailedItems.filter(it => {
+                        const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                        const nm = normalizeItemKey(nmRaw);
+                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                    });
+
+                    let qty = 0;
+                    let sizeLabel = '-';
+                    if (itemsForArticle.length) {
+                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        sizeLabel = formatSizeAggregate(itemsForArticle);
+                    } else {
+                        // try direct lookup, then normalized-key lookup in summaryMap
+                        qty = Number(summaryMap[name] || 0) || 0;
+                        if (!qty) {
+                            for (const k of Object.keys(summaryMap)) {
+                                if (normalizeItemKey(k) === nameNorm) {
+                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    articleTotals[name] += qty;
+                    return [qty, sizeLabel];
+                });
+
+                rows.push([
+                    invLabel,
+                    String(inv.student_name || '-'),
+                    getInvoiceStudentStandardLabel(inv),
+                    getInvoiceSaleDateLabel(inv),
+                    getInvoiceUserLabel(inv),
+                    ...articleValues,
+                    Number(amount.toFixed(2)),
+                    String(inv.status || 'Draft'),
+                    'Cash',
+                ]);
+            });
+
+            rows.push([]);
+            // Totals row: TOTAL, empty cols then totals per article (qty only), leave size cols blank
+            const totalsRow = ['TOTAL', '', '', '', ''];
+            articleColumns.forEach(name => {
+                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push('');
+            });
+            totalsRow.push(Number(grandTotal.toFixed(2)), '', '');
+            rows.push(totalsRow);
+
+            const sheet = XLSX.utils.aoa_to_sheet(rows);
+
+            // Create merges for category headers (merge the two subcolumns per article)
+            sheet['!merges'] = sheet['!merges'] || [];
+            // Merge first five columns vertically
+            for (let c = 0; c < 5; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            // Merge article category cells horizontally (each article spans two cols on top row)
+            let startCol = 5;
+            articleColumns.forEach(() => {
+                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 1 } });
+                startCol += 2;
+            });
+            // Merge the final three columns vertically
+            for (let c = startCol; c < startCol + 3; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+
+            // Style header rows: dark top row and lighter subrow, centered, with borders
+            const headerRange = XLSX.utils.decode_range(sheet['!ref']);
+            for (let r = 0; r <= 1; r++) {
+                for (let c = headerRange.s.c; c <= headerRange.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                    const alignment = { horizontal: 'center', vertical: 'center' };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } };
+                    if (r === 0) {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FFFFFFFF' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FF1F4E79' } },
+                            border,
+                        };
+                    } else {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FF000000' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FFB7DDE8' } },
+                            border,
+                        };
+                    }
+                }
+            }
+
+            // Style data rows and highlight pending items
+            const borderThin = {
+                top: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                bottom: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                left: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                right: { style: 'thin', color: { rgb: 'FFE0E0E0' } }
+            };
+
+            for (let r = 2; r < rows.length; r++) {
+                const rowData = rows[r];
+                if (!rowData || !rowData[0] || rowData[0] === 'TOTAL' || rowData[0] === '') {
+                    if (rowData && rowData[0] === 'TOTAL') {
+                        for (let c = 0; c <= headerRange.e.c; c++) {
+                            const cellRef = XLSX.utils.encode_cell({ r, c });
+                            sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            sheet[cellRef].s = {
+                                font: { bold: true, name: 'Calibri', size: 11 },
+                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2 ? 'right' : 'center') },
+                                border: {
+                                    top: { style: 'thin', color: { rgb: 'FF000000' } },
+                                    bottom: { style: 'double', color: { rgb: 'FF000000' } }
+                                }
+                            };
+                        }
+                    }
+                    continue;
+                }
+
+                const inv = cashInvoices[r - 2];
+                if (!inv) continue;
+
+                const invoiceId = String(inv?.id || '').trim();
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const isInvDraft = String(inv.status || '').toLowerCase() === 'draft';
+                const hasPendingItems = detailedItems.some(item => {
+                    const raw = item?.is_pending;
+                    const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                    const explicitPending = Number(item?.quantity_pending || 0) > 0;
+                    return inferredPending || explicitPending;
+                });
+                const isAnyPending = isInvDraft || hasPendingItems;
+
+                for (let c = 0; c <= headerRange.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+
+                    let cellAlignment = { horizontal: 'center', vertical: 'center' };
+                    if (c === 1 || c === 4) {
+                        cellAlignment = { horizontal: 'left', vertical: 'center' };
+                    } else if (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2) {
+                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    }
+
+                    if (c >= 5 && c < headerRange.e.c - 2) {
+                        const isQtyCol = (c - 5) % 2 === 0;
+                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    }
+
+                    let cellStyle = {
+                        alignment: cellAlignment,
+                        border: borderThin,
+                        font: { name: 'Calibri', size: 11, color: { rgb: 'FF333333' } }
+                    };
+
+                    if (isAnyPending) {
+                        let bgColor = 'FFFFF9E6'; 
+
+                        if (c >= 5 && c < headerRange.e.c - 2) {
+                            const colIdx = Math.floor((c - 5) / 2);
+                            const articleName = articleColumns[colIdx];
+                            const articleNorm = normalizeItemKey(articleName);
+                            
+                            const itemsForArticle = detailedItems.filter(it => {
+                                const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                                const nm = normalizeItemKey(nmRaw);
+                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                            });
+                            const isThisArticlePending = itemsForArticle.some(it => {
+                                const raw = it?.is_pending;
+                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
+                                return inferredPending || explicitPending;
+                            });
+
+                            if (isThisArticlePending) {
+                                bgColor = 'FFFFE599'; 
+                            }
+                        }
+
+                        cellStyle.fill = { patternType: 'solid', fgColor: { rgb: bgColor } };
+                        cellStyle.font.color = { rgb: 'FF7F6000' };
+                        cellStyle.font.bold = true;
+                    }
+
+                    sheet[cellRef].s = cellStyle;
+                }
+            }
+
+            // Set reasonable column widths
+            sheet['!cols'] = Array(headerRange.e.c - headerRange.s.c + 1).fill({ wch: 14 });
+
+            XLSX.utils.book_append_sheet(book, sheet, 'Draft Cash Sales');
+            sheetsAdded++;
+        }
+
+        if (onlineInvoices.length) {
+            let articleColumns = buildArticleColumnsForInvoices(onlineInvoices);
+            if (allowedArticleSet.size) {
+                articleColumns = articleColumns.filter(name => {
+                    const lname = normalizeItemKey(name);
+                    return allowedArticleSet.has(lname);
+                });
+                console.log('exportDraftSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
+            }
+
+            // Build header with two columns per article: Qty and Size
+            const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
+            articleColumns.forEach(name => {
+                topHeader.push(name);
+                topHeader.push('');
+                subHeader.push(`${name} Qty`);
+                subHeader.push(`${name} Size`);
+            });
+            topHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+            subHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+
+            const rows = [topHeader, subHeader];
+            let grandTotal = 0;
+            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+
+            onlineInvoices.forEach(inv => {
+                const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
+                grandTotal += amount;
+                let invLabel = String(inv.invoice_number || `INV-${inv.id || 'NA'}`);
+                if (invLabel.length > 20 && invLabel.includes('-')) invLabel = 'INV-' + invLabel.split('-')[1].toUpperCase();
+                const invoiceId = String(inv?.id || '').trim();
+
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+
+                const articleValues = articleColumns.flatMap((name) => {
+                    const nameNorm = normalizeItemKey(name);
+                    const itemsForArticle = detailedItems.filter(it => {
+                        const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                        const nm = normalizeItemKey(nmRaw);
+                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                    });
+
+                    let qty = 0;
+                    let sizeLabel = '-';
+                    if (itemsForArticle.length) {
+                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        sizeLabel = formatSizeAggregate(itemsForArticle);
+                    } else {
+                        qty = Number(summaryMap[name] || 0) || 0;
+                        if (!qty) {
+                            for (const k of Object.keys(summaryMap)) {
+                                if (normalizeItemKey(k) === nameNorm) {
+                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    articleTotals[name] += qty;
+                    return [qty, sizeLabel];
+                });
+
+                rows.push([
+                    invLabel,
+                    String(inv.student_name || '-'),
+                    getInvoiceStudentStandardLabel(inv),
+                    getInvoiceSaleDateLabel(inv),
+                    getInvoiceUserLabel(inv),
+                    ...articleValues,
+                    Number(amount.toFixed(2)),
+                    String(inv.status || 'Draft'),
+                    'Online',
+                    String(inv.utr_no || '-'),
+                ]);
+            });
+
+            rows.push([]);
+            const totalsRow = ['TOTAL', '', '', '', ''];
+            articleColumns.forEach(name => {
+                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push('');
+            });
+            totalsRow.push(Number(grandTotal.toFixed(2)), '', '', '');
+            rows.push(totalsRow);
+
+            const sheet = XLSX.utils.aoa_to_sheet(rows);
+            sheet['!merges'] = sheet['!merges'] || [];
+            for (let c = 0; c < 5; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            let startCol2 = 5;
+            articleColumns.forEach(() => {
+                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 1 } });
+                startCol2 += 2;
+            });
+            for (let c = startCol2; c < startCol2 + 4; c++) {
+                sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
+            }
+            const headerRange2 = XLSX.utils.decode_range(sheet['!ref']);
+            for (let r = 0; r <= 1; r++) {
+                for (let c = headerRange2.s.c; c <= headerRange2.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                    const alignment = { horizontal: 'center', vertical: 'center' };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } };
+                    if (r === 0) {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FFFFFFFF' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FF1F4E79' } },
+                            border,
+                        };
+                    } else {
+                        sheet[cellRef].s = {
+                            alignment,
+                            font: { bold: true, color: { rgb: 'FF000000' } },
+                            fill: { patternType: 'solid', fgColor: { rgb: 'FFB7DDE8' } },
+                            border,
+                        };
+                    }
+                }
+            }
+            // Style data rows and highlight pending items
+            const borderThin = {
+                top: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                bottom: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                left: { style: 'thin', color: { rgb: 'FFE0E0E0' } },
+                right: { style: 'thin', color: { rgb: 'FFE0E0E0' } }
+            };
+
+            for (let r = 2; r < rows.length; r++) {
+                const rowData = rows[r];
+                if (!rowData || !rowData[0] || rowData[0] === 'TOTAL' || rowData[0] === '') {
+                    if (rowData && rowData[0] === 'TOTAL') {
+                        for (let c = 0; c <= headerRange2.e.c; c++) {
+                            const cellRef = XLSX.utils.encode_cell({ r, c });
+                            sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            sheet[cellRef].s = {
+                                font: { bold: true, name: 'Calibri', size: 11 },
+                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2 ? 'right' : 'center') },
+                                border: {
+                                    top: { style: 'thin', color: { rgb: 'FF000000' } },
+                                    bottom: { style: 'double', color: { rgb: 'FF000000' } }
+                                }
+                            };
+                        }
+                    }
+                    continue;
+                }
+
+                const inv = onlineInvoices[r - 2];
+                if (!inv) continue;
+
+                const invoiceId = String(inv?.id || '').trim();
+                const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+                const isInvDraft = String(inv.status || '').toLowerCase() === 'draft';
+                const hasPendingItems = detailedItems.some(item => {
+                    const raw = item?.is_pending;
+                    const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                    const explicitPending = Number(item?.quantity_pending || 0) > 0;
+                    return inferredPending || explicitPending;
+                });
+                const isAnyPending = isInvDraft || hasPendingItems;
+
+                for (let c = 0; c <= headerRange2.e.c; c++) {
+                    const cellRef = XLSX.utils.encode_cell({ r, c });
+                    sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+
+                    let cellAlignment = { horizontal: 'center', vertical: 'center' };
+                    if (c === 1 || c === 4) {
+                        cellAlignment = { horizontal: 'left', vertical: 'center' };
+                    } else if (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2) {
+                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    }
+
+                    if (c >= 5 && c < headerRange2.e.c - 2) {
+                        const isQtyCol = (c - 5) % 2 === 0;
+                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    }
+
+                    let cellStyle = {
+                        alignment: cellAlignment,
+                        border: borderThin,
+                        font: { name: 'Calibri', size: 11, color: { rgb: 'FF333333' } }
+                    };
+
+                    if (isAnyPending) {
+                        let bgColor = 'FFFFF9E6'; 
+
+                        if (c >= 5 && c < headerRange2.e.c - 2) {
+                            const colIdx = Math.floor((c - 5) / 2);
+                            const articleName = articleColumns[colIdx];
+                            const articleNorm = normalizeItemKey(articleName);
+                            
+                            const itemsForArticle = detailedItems.filter(it => {
+                                const nmRaw = String(it?.item_name || it?.dress || '').trim();
+                                const nm = normalizeItemKey(nmRaw);
+                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                            });
+                            const isThisArticlePending = itemsForArticle.some(it => {
+                                const raw = it?.is_pending;
+                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
+                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
+                                return inferredPending || explicitPending;
+                            });
+
+                            if (isThisArticlePending) {
+                                bgColor = 'FFFFE599'; 
+                            }
+                        }
+
+                        cellStyle.fill = { patternType: 'solid', fgColor: { rgb: bgColor } };
+                        cellStyle.font.color = { rgb: 'FF7F6000' };
+                        cellStyle.font.bold = true;
+                    }
+
+                    sheet[cellRef].s = cellStyle;
+                }
+            }
+
+            sheet['!cols'] = Array(headerRange2.e.c - headerRange2.s.c + 1).fill({ wch: 14 });
+
+            XLSX.utils.book_append_sheet(book, sheet, 'Draft Online Sales');
+            sheetsAdded++;
+        }
+
+        if (sheetsAdded === 0) {
+            showToast('No draft invoices to export.', 'error');
+            console.error('exportDraftSaleXls: No sheets added');
+            return;
+        }
+
+        console.log('exportDraftSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
+        XLSX.writeFile(book, `${schoolName}_draft_sale_${dateText}.xlsx`, { bookType: 'xlsx', cellStyles: true });
+        console.log('exportDraftSaleXls: XLSX.writeFile completed successfully');
+        showToast(`Drafts exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
+
+    } catch (err) {
+        console.error('exportDraftSaleXls: Error in export process', err);
+        showToast('Export error: ' + (err?.message || 'Unknown error'), 'error');
+    }
+}
+
 
 function formatProductColumnLabel(token) {
     const raw = String(token || '').trim();
