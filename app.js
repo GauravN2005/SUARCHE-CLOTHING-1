@@ -1875,7 +1875,7 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
     openModal('bill-draft-modal');
 }
 
-async function exportTotalSaleXls() {
+async function exportTotalSaleXls(onlyToday = false) {
     try {
         if (typeof XLSX === 'undefined') {
             showToast('XLS export library not loaded.', 'error');
@@ -1889,8 +1889,8 @@ async function exportTotalSaleXls() {
             return;
         }
 
-        console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id);
-        showToast('Preparing export...', 'info');
+        console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id, 'onlyToday:', onlyToday);
+        showToast(onlyToday ? "Preparing today's sale export..." : "Preparing export...", 'info');
 
         let invoiceSource = Array.isArray(state.invoices) ? [...state.invoices] : [];
 
@@ -1910,17 +1910,36 @@ async function exportTotalSaleXls() {
 
         console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
 
-        const paidInvoices = invoiceSource.filter(inv =>
+        const isToday = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return false;
+            const date = new Date(rawDate);
+            if (isNaN(date.getTime())) return false;
+            const today = new Date();
+            return date.getDate() === today.getDate() &&
+                   date.getMonth() === today.getMonth() &&
+                   date.getFullYear() === today.getFullYear();
+        };
+
+        let paidInvoices = invoiceSource.filter(inv =>
             String(inv?.status || '').trim().toLowerCase() === 'paid'
         );
 
-        console.log('exportTotalSaleXls: Paid invoices:', paidInvoices.length);
+        if (onlyToday) {
+            paidInvoices = paidInvoices.filter(inv => isToday(inv));
+        }
+
+        console.log('exportTotalSaleXls: Paid invoices for export:', paidInvoices.length);
 
         if (!paidInvoices.length) {
+            if (onlyToday) {
+                showToast("No sales found for today to export.", "warning");
+                return;
+            }
             console.warn('exportTotalSaleXls: No paid invoices found. Using all invoices as fallback.');
             if (invoiceSource.length > 0) {
                 showToast(`No paid invoices found. Exporting all ${invoiceSource.length} invoices...`, 'warning');
-                paidInvoices.splice(0, paidInvoices.length, ...invoiceSource);
+                paidInvoices = [...invoiceSource];
             } else {
                 showToast('No invoices found to export.', 'error');
                 console.error('exportTotalSaleXls: No invoices at all in the data');
@@ -1931,7 +1950,10 @@ async function exportTotalSaleXls() {
         console.log('exportTotalSaleXls: Processing export logic...');
         const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
         const dateText = new Date().toISOString().slice(0, 10);
-        console.log('exportTotalSaleXls: Filename will be:', `${schoolName}_total_sale_${dateText}.xlsx`);
+        const fileName = onlyToday 
+            ? `${schoolName}_today_sales_${dateText}.xlsx`
+            : `${schoolName}_total_sale_${dateText}.xlsx`;
+        console.log('exportTotalSaleXls: Filename will be:', fileName);
 
         const getInvoiceSaleTimestamp = (inv) => {
             const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
@@ -2619,7 +2641,8 @@ async function exportTotalSaleXls() {
         }
 
         console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
-        XLSX.writeFile(book, `${schoolName}_total_sale_${dateText}.xlsx`, { bookType: 'xlsx', cellStyles: true });
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
+
         console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
         showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
 
@@ -2629,7 +2652,7 @@ async function exportTotalSaleXls() {
     }
 }
 
-async function exportDraftSaleXls() {
+async function exportDraftSaleXls(onlyToday = false) {
     try {
         if (typeof XLSX === 'undefined') {
             showToast('XLS export library not loaded.', 'error');
@@ -2643,8 +2666,8 @@ async function exportDraftSaleXls() {
             return;
         }
 
-        console.log('exportDraftSaleXls: Starting for school', state.activeSchool?.id);
-        showToast('Preparing draft export...', 'info');
+        console.log('exportDraftSaleXls: Starting for school', state.activeSchool?.id, 'onlyToday:', onlyToday);
+        showToast(onlyToday ? "Preparing today's draft export..." : "Preparing draft export...", 'info');
 
         let invoiceSource = Array.isArray(state.invoices) ? [...state.invoices] : [];
 
@@ -2664,14 +2687,29 @@ async function exportDraftSaleXls() {
 
         console.log('exportDraftSaleXls: Total invoices fetched:', invoiceSource.length);
 
-        const draftInvoices = invoiceSource.filter(inv =>
+        const isToday = (inv) => {
+            const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
+            if (!rawDate) return false;
+            const date = new Date(rawDate);
+            if (isNaN(date.getTime())) return false;
+            const today = new Date();
+            return date.getDate() === today.getDate() &&
+                   date.getMonth() === today.getMonth() &&
+                   date.getFullYear() === today.getFullYear();
+        };
+
+        let draftInvoices = invoiceSource.filter(inv =>
             String(inv?.status || '').trim().toLowerCase() === 'draft'
         );
 
-        console.log('exportDraftSaleXls: Draft invoices:', draftInvoices.length);
+        if (onlyToday) {
+            draftInvoices = draftInvoices.filter(inv => isToday(inv));
+        }
+
+        console.log('exportDraftSaleXls: Draft invoices for export:', draftInvoices.length);
 
         if (!draftInvoices.length) {
-            showToast('No draft invoices found to export.', 'warning');
+            showToast(onlyToday ? "No draft invoices found for today to export." : "No draft invoices found to export.", 'warning');
             console.error('exportDraftSaleXls: No draft invoices found');
             return;
         }
@@ -2679,7 +2717,10 @@ async function exportDraftSaleXls() {
         console.log('exportDraftSaleXls: Processing export logic...');
         const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
         const dateText = new Date().toISOString().slice(0, 10);
-        console.log('exportDraftSaleXls: Filename will be:', `${schoolName}_draft_sale_${dateText}.xlsx`);
+        const fileName = onlyToday 
+            ? `${schoolName}_today_drafts_${dateText}.xlsx`
+            : `${schoolName}_draft_sale_${dateText}.xlsx`;
+        console.log('exportDraftSaleXls: Filename will be:', fileName);
 
         const getInvoiceSaleTimestamp = (inv) => {
             const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
@@ -3347,7 +3388,8 @@ async function exportDraftSaleXls() {
         }
 
         console.log('exportDraftSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
-        XLSX.writeFile(book, `${schoolName}_draft_sale_${dateText}.xlsx`, { bookType: 'xlsx', cellStyles: true });
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
+
         console.log('exportDraftSaleXls: XLSX.writeFile completed successfully');
         showToast(`Drafts exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
 
