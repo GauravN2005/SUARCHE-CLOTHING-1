@@ -2981,7 +2981,7 @@ async function exportDraftSaleXls() {
                     const cellRef = XLSX.utils.encode_cell({ r, c });
                     sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
                     const alignment = { horizontal: 'center', vertical: 'center' };
-                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } } };
                     if (r === 0) {
                         sheet[cellRef].s = {
                             alignment,
@@ -3211,7 +3211,7 @@ async function exportDraftSaleXls() {
                     const cellRef = XLSX.utils.encode_cell({ r, c });
                     sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
                     const alignment = { horizontal: 'center', vertical: 'center' };
-                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } } };
                     if (r === 0) {
                         sheet[cellRef].s = {
                             alignment,
