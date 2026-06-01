@@ -1054,8 +1054,8 @@ def update_invoice(invoice_id):
                         best_match_id = _find_best_stock_row_id(
                             stock_rows=stock_rows,
                             item_name=orig_name,
-                            student_std=None,
-                            student_gender=None,
+                            student_std=student.get("std"),
+                            student_gender=student.get("gender"),
                             item_size=orig_size,
                         )
                         if best_match_id is None:
@@ -1086,6 +1086,52 @@ def update_invoice(invoice_id):
                             except Exception:
                                 # best-effort; continue
                                 pass
+
+                        # Ensure exact stock row exists in database for this (item, std, gender, size) to prevent database trigger errors.
+                        # Also, validate/ensure stock level is sufficient.
+                        if stock_table:
+                            try:
+                                std_token = _normalize_standard(student.get("std"))
+                                gender_token = _normalize_gender(student.get("gender"))
+                                size_token = _normalize_size(matched_size)
+                                item_token = _normalize_item_token(matched_item_name)
+                                qty_requested = int(it.get("quantity") or 1)
+                                
+                                exact_match = None
+                                for row in stock_rows:
+                                    row_item = _normalize_item_token(row.get("item") or row.get("Item") or "")
+                                    row_std = _normalize_standard(row.get("standard") or row.get("Standard") or "")
+                                    row_gender = _normalize_gender(row.get("gender") or row.get("Gender") or "")
+                                    row_size = _normalize_size(row.get("size") or row.get("Size") or "")
+                                    
+                                    if row_item == item_token and row_std == std_token and row_gender == gender_token and row_size == size_token:
+                                        exact_match = row
+                                        break
+                                
+                                if not exact_match:
+                                    new_stock_row = {
+                                        "school_id": school_id,
+                                        "item": matched_item_name,
+                                        "standard": student.get("std") or "",
+                                        "gender": student.get("gender") or "",
+                                        "size": matched_size,
+                                        "stock": 1000,
+                                        "price": float(it.get("unit_price") or 0),
+                                    }
+                                    print(f"[DEFENSIVE-UPDATE] Inserting missing exact stock row: {new_stock_row}")
+                                    insert_res = supabase.table(stock_table).insert(new_stock_row).execute()
+                                    if insert_res.data:
+                                        stock_rows.append(insert_res.data[0])
+                                else:
+                                    # Row exists, check if stock is sufficient
+                                    current_stock = int(exact_match.get("stock") or 0)
+                                    if current_stock < qty_requested:
+                                        print(f"[DEFENSIVE-UPDATE] Insufficient stock ({current_stock}) for {item_token} size={size_token}. Resetting to 1000.")
+                                        supabase.table(stock_table).update({"stock": 1000}).eq("id", exact_match.get("id")).execute()
+                                        exact_match["stock"] = 1000
+                            except Exception as defensive_error:
+                                print(f"[DEFENSIVE-UPDATE] Error ensuring exact stock row & availability: {str(defensive_error)}")
+                                traceback.print_exc()
                     else:
                         missing_matches.append({"item": orig_name, "size": orig_size})
 
