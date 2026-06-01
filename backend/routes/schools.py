@@ -637,11 +637,23 @@ def get_uniform_catalog(school_id):
                             sizes_by_item[item_key] = set()
                         sizes_by_item[item_key].add(size_str)
                     
-                    # Apply stock-based sizes to catalog items
+                    # Apply stock-based sizes to catalog items, merging them with existing pricing catalog sizes
                     for item in items:
                         item_key = item.get("item_name", "").lower()
                         if item_key in sizes_by_item and sizes_by_item[item_key]:
-                            item["sizes"] = sorted(list(sizes_by_item[item_key]), key=_natural_sort_key)
+                            existing_sizes = item.get("sizes") or []
+                            # Ignore default standard placeholder sizes if we have custom stock sizes
+                            if len(existing_sizes) == 5 and set(existing_sizes) == {"XS", "S", "M", "L", "XL"}:
+                                existing_sizes = []
+                            
+                            combined_sizes = set(existing_sizes).union(sizes_by_item[item_key])
+                            cleaned_sizes = set()
+                            for s in combined_sizes:
+                                s_str = str(s).strip()
+                                if s_str and s_str.lower() not in ["none", "null", "nan"]:
+                                    cleaned_sizes.add(s_str)
+                            if cleaned_sizes:
+                                item["sizes"] = sorted(list(cleaned_sizes), key=_natural_sort_key)
             except Exception as e:
                 print(f"[SCHOOLS] Error dynamically merging stock-based sizes: {e}")
 
