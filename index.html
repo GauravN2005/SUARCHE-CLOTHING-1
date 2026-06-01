@@ -1624,6 +1624,44 @@
         </div>
     </div>
 
+    <!-- Payment Confirmation Modal for Draft Invoices -->
+    <div id="payment-confirm-modal" class="modal hidden">
+        <div class="modal-overlay" onclick="closeModal('payment-confirm-modal')"></div>
+        <div class="modal-content card slide-up" style="max-width: 450px;">
+            <div class="modal-header">
+                <h3>Confirm Payment Details</h3>
+                <button class="btn-icon" onclick="closeModal('payment-confirm-modal')"><i class="ph ph-x"></i></button>
+            </div>
+            <div class="modal-body" style="padding: 1.5rem;">
+                <input type="hidden" id="confirm-payment-invoice-id">
+                
+                <div class="form-group">
+                    <label class="text-muted text-sm font-medium">Payment Mode</label>
+                    <div class="payment-mode-buttons flex gap-2 mt-2">
+                        <button type="button" class="btn payment-mode-btn active" id="btn-confirm-payment-cash" data-mode="cash" onclick="setConfirmPaymentMode('cash')">
+                            <i class="ph ph-money"></i> Cash
+                        </button>
+                        <button type="button" class="btn payment-mode-btn" id="btn-confirm-payment-online" data-mode="online" onclick="setConfirmPaymentMode('online')">
+                            <i class="ph ph-credit-card"></i> Online
+                        </button>
+                    </div>
+                </div>
+                
+                <div id="confirm-payment-utr-container" class="form-group mt-4" style="display: none;">
+                    <label class="text-muted text-sm font-bold text-uppercase tracking-wide mb-2 block">Transaction Reference (UTR)</label>
+                    <div class="input-group-premium">
+                        <i class="ph ph-identification-card-bold"></i>
+                        <input type="text" id="confirm-payment-utr-input" class="w-full" placeholder="Enter Reference Number (e.g., 12345678)">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer flex-end gap-2" style="padding: 1rem 1.5rem;">
+                <button class="btn btn-outline" onclick="closeModal('payment-confirm-modal')">Cancel</button>
+                <button class="btn btn-primary" onclick="submitDraftPayment()">Confirm & Mark as Paid</button>
+            </div>
+        </div>
+    </div>
+
 </body>
 
 </html>

@@ -1003,6 +1003,10 @@ def update_invoice(invoice_id):
             update_payload["status"] = data.get("status")
         if "total" in data:
             update_payload["total"] = data.get("total")
+        if "payment_mode" in data:
+            update_payload["payment_mode"] = str(data.get("payment_mode") or "cash").lower().strip()
+        if "utr_no" in data:
+            update_payload["utr_no"] = str(data.get("utr_no") or "").strip() or None
         
         if not update_payload:
             return jsonify({"message": "No fields to update"}), 400

@@ -379,8 +379,8 @@ function setPaymentMode(mode) {
     }
     state.paymentMode = mode;
 
-    // Update button active states
-    const buttons = document.querySelectorAll('.payment-mode-btn');
+    // Update button active states specifically in the POS billing payment mode section
+    const buttons = document.querySelectorAll('.payment-mode-section .payment-mode-btn');
     buttons.forEach(btn => {
         if (btn.dataset.mode === mode) {
             btn.classList.add('active');
@@ -1746,7 +1746,13 @@ function setPaperBillUtr(mode, utrNo) {
     const normalizedUtr = String(utrNo || '').trim();
 
     const pmEl = document.getElementById('pb-payment-mode');
-    if (pmEl) pmEl.textContent = normalizedMode.charAt(0).toUpperCase() + normalizedMode.slice(1);
+    if (pmEl) {
+        if (normalizedMode === 'online') {
+            pmEl.textContent = 'Online Payment';
+        } else {
+            pmEl.textContent = 'Cash';
+        }
+    }
 
     [
         { rowId: 'pb-utr-row', valueId: 'pb-utr' },
@@ -1763,6 +1769,7 @@ function setPaperBillUtr(mode, utrNo) {
         }
     });
 }
+
 
 function getPaperBillDisplayQuantities(line, fallbackQuantity = 0) {
     const quantity = Number(fallbackQuantity || line?.quantity || 0);
@@ -4141,9 +4148,45 @@ function renderInvoicesTable() {
     }
 }
 
-window.markDraftInvoicePaid = function (event, invoiceId) {
-    if (event) event.stopPropagation();
+let confirmPaymentMode = 'cash';
+
+window.setConfirmPaymentMode = function (mode) {
+    const normalized = String(mode || '').toLowerCase();
+    if (normalized !== 'cash' && normalized !== 'online') return;
+
+    confirmPaymentMode = normalized;
+
+    const buttons = document.querySelectorAll('#payment-confirm-modal .payment-mode-btn');
+    buttons.forEach(btn => {
+        if (btn.dataset.mode === normalized) btn.classList.add('active');
+        else btn.classList.remove('active');
+    });
+
+    const utrContainer = document.getElementById('confirm-payment-utr-container');
+    const utrInput = document.getElementById('confirm-payment-utr-input');
+    if (utrContainer) {
+        if (normalized === 'online') {
+            utrContainer.style.display = 'block';
+        } else {
+            utrContainer.style.display = 'none';
+            if (utrInput) utrInput.value = '';
+        }
+    }
+};
+
+window.submitDraftPayment = function () {
+    const invoiceId = document.getElementById('confirm-payment-invoice-id').value;
     if (!invoiceId) return;
+
+    const mode = confirmPaymentMode;
+    const utr = document.getElementById('confirm-payment-utr-input')?.value?.trim() || '';
+
+    if (mode === 'online' && !utr) {
+        showToast('Please enter UTR number for online payment.', 'error');
+        return;
+    }
+
+    closeModal('payment-confirm-modal');
 
     // First, clear all pending items for this invoice
     fetch(`${API_BASE}/invoices/${invoiceId}/details`)
@@ -4163,11 +4206,15 @@ window.markDraftInvoicePaid = function (event, invoiceId) {
         })
         .catch(err => console.warn('Could not clear pending items before marking paid:', err))
         .finally(() => {
-            // Now mark invoice as paid
+            // Now mark invoice as paid with correct payment_mode and utr_no
             fetch(`${API_BASE}/invoices/${invoiceId}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: 'Paid' }),
+                body: JSON.stringify({ 
+                    status: 'Paid',
+                    payment_mode: mode,
+                    utr_no: utr || null
+                }),
             })
                 .then(res => res.json().then(data => ({ status: res.status, data })))
                 .then(({ status, data }) => {
@@ -4186,6 +4233,15 @@ window.markDraftInvoicePaid = function (event, invoiceId) {
                     showToast('Connection error while marking invoice as paid.', 'error');
                 });
         });
+};
+
+window.markDraftInvoicePaid = function (event, invoiceId) {
+    if (event) event.stopPropagation();
+    if (!invoiceId) return;
+
+    document.getElementById('confirm-payment-invoice-id').value = invoiceId;
+    setConfirmPaymentMode('cash');
+    openModal('payment-confirm-modal');
 };
 
 window.markInvoiceItemReady = function (invoiceId, itemName) {
@@ -4888,17 +4944,8 @@ function startBillingForStudent(studentId) {
     state.billingSizeByItemId = {};
     state.cart = {};
     state.pendingItems.clear();
-    state.paymentMode = 'cash'; // Reset payment mode to default
-
-    // Reset button states
-    const buttons = document.querySelectorAll('.payment-mode-btn');
-    buttons.forEach(btn => {
-        if (btn.dataset.mode === 'cash') {
-            btn.classList.add('active');
-        } else {
-            btn.classList.remove('active');
-        }
-    });
+    // Reset payment mode and button states using the helper function
+    setPaymentMode('cash');
 
     // Fetch fresh invoice data from database (no local cache used)
     fetch(`${API_BASE}/create-invoice/${studentId}`)
@@ -5266,7 +5313,8 @@ function generateInvoice() {
         btn.style.opacity = '0.7';
     }
 
-    const paymentMode = state.paymentMode || 'cash';
+    const activeBtn = document.querySelector('.payment-mode-section .payment-mode-btn.active');
+    const paymentMode = activeBtn ? activeBtn.dataset.mode : (state.paymentMode || 'cash');
     const utrNo = document.getElementById('utr-number-input')?.value?.trim() || '';
     const hasPendingItems = state.pendingItems.size > 0;
 
@@ -5403,19 +5451,10 @@ function closeBillModal() {
 
     if (nextStudent?.id) {
         state.activeBillingStudent = nextStudent;
-        state.paymentMode = 'cash'; // Reset payment mode
         persistActiveBillingStudentSession(nextStudent.id);
         pendingStudentFocusId = String(nextStudent.id);
-
-        // Reset button states
-        const buttons = document.querySelectorAll('.payment-mode-btn');
-        buttons.forEach(btn => {
-            if (btn.dataset.mode === 'cash') {
-                btn.classList.add('active');
-            } else {
-                btn.classList.remove('active');
-            }
-        });
+        // Reset payment mode and button states using the helper function
+        setPaymentMode('cash');
     } else if (currentStudentId) {
         persistActiveBillingStudentSession(currentStudentId);
         pendingStudentFocusId = currentStudentId;
