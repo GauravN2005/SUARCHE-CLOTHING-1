@@ -258,32 +258,20 @@ function getDisplayItemName(item) {
 function shouldShowItemForGender(item, genderToken) {
     if (!item) return false;
     
-    // Nursery, LKG, UKG article visibility filter (only show School Uniform, PT Suit, PT Socks, Socks, Hair Band, and Hair Belt)
+    // Standard-wise item allocation check (Database-driven)
     const activeStdRaw = String(state.activeBillingStudent?.std || getSelectedStudentStandard() || '').trim().toLowerCase();
-    const isPreschool = activeStdRaw === 'nursery' || activeStdRaw === 'lkg' || activeStdRaw === 'ukg';
-    const itemNorm = normalizeItemKey(item.name || item.item_name || '');
-    
-    if (isPreschool) {
-        const allowedPreschoolItems = [
-            'schooluniform',
-            'ptsuit',
-            'ptsocks',
-            'socks',
-            'hairband',
-            'hairbelt',
-            'tshirt',
-            'halfpant',
-            'skirt'
-        ];
-        if (!allowedPreschoolItems.includes(itemNorm)) {
-            return false;
-        }
-    } else {
-        // 'School Uniform' is exclusively for Nursery, LKG, and UKG. Hide for older classes (Std 1-10)
-        if (itemNorm === 'schooluniform') {
-            return false;
+    if (activeStdRaw) {
+        const hasMap = item.standardPriceMap && Object.keys(item.standardPriceMap).length > 0;
+        if (hasMap) {
+            const hasStd = Object.keys(item.standardPriceMap).some(stdKey => 
+                stdKey.trim().toLowerCase() === activeStdRaw
+            );
+            if (!hasStd) {
+                return false;
+            }
         }
     }
+
 
     if (!genderToken) return true;
     if (isBoyShirtItem(item)) return genderToken === 'boys';
