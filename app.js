@@ -115,12 +115,16 @@ const ITEM_IMAGE_MAP = {
     'pt socks': 'img/socks.png',
     'school uniform': 'img/School_Uniform.png',
     'school_uniform': 'img/School_Uniform.png',
+    't-shirt': 'img/T-Shirt.png',
+    'half pant': 'img/Half Pant.png',
 };
 
 // Preferred display order for POS item grid
 const BOYS_ITEM_ORDER = [
     'shirt',
     'pant',
+    'half pant',
+    't-shirt',
     'pt suit',
     'tie',
     'belt',
@@ -131,6 +135,8 @@ const BOYS_ITEM_ORDER = [
 const GIRLS_ITEM_ORDER = [
     'shirt',
     'pina',
+    'skirt',
+    't-shirt',
     'pt suit',
     'tie',
     'belt',
@@ -264,7 +270,10 @@ function shouldShowItemForGender(item, genderToken) {
             'ptsocks',
             'socks',
             'hairband',
-            'hairbelt'
+            'hairbelt',
+            'tshirt',
+            'halfpant',
+            'skirt'
         ];
         if (!allowedPreschoolItems.includes(itemNorm)) {
             return false;
