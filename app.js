@@ -70,6 +70,7 @@ let pendingStudentFocusId = null;
 const STUDENTS_PER_PAGE = 10;
 const INVOICES_PER_PAGE = 10;
 const PARENTS_PER_PAGE = 10;
+const DRAFT_BILLS_PER_PAGE = 10;
 
 const ITEM_ICON_BY_DB_FIELD = {
     shirt: 'img/shirt.png',
@@ -1006,6 +1007,7 @@ function fetchInvoices(options = {}) {
     if (!state.activeSchool?.id) {
         state.invoices = [];
         state.invoicesCurrentPage = 1;
+        state.draftBillsCurrentPage = 1;
         renderInvoicesTable();
         return Promise.resolve();
     }
@@ -1026,6 +1028,7 @@ function fetchInvoices(options = {}) {
                 console.log('[debug] fetchInvoices: loaded', state.invoices.length, 'invoices');
                 try { console.log('[debug] fetchInvoices sample ids:', state.invoices.slice(0,5).map(i=>({id:i.id,status:i.status,items: i.items?.length || 0}))); } catch(e){}
             state.invoicesCurrentPage = 1;
+            state.draftBillsCurrentPage = 1;
             state.lastInvoicesFetchedAt = Date.now();
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
@@ -1034,6 +1037,7 @@ function fetchInvoices(options = {}) {
             console.error('fetchInvoices error', err);
             state.invoices = [];
             state.invoicesCurrentPage = 1;
+            state.draftBillsCurrentPage = 1;
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
         });
@@ -4142,7 +4146,34 @@ function renderInvoicesTable() {
         return status === 'draft';
     });
 
-    filtered.forEach(inv => {
+    // Sort by created_at descending
+    filtered.sort((a, b) => {
+        const aTime = Date.parse(a.created_at || '') || 0;
+        const bTime = Date.parse(b.created_at || '') || 0;
+        return bTime - aTime;
+    });
+
+    const totalPages = Math.ceil(filtered.length / DRAFT_BILLS_PER_PAGE) || 1;
+    if (state.draftBillsCurrentPage > totalPages) state.draftBillsCurrentPage = totalPages;
+    if (state.draftBillsCurrentPage < 1) state.draftBillsCurrentPage = 1;
+
+    const startIndex = (state.draftBillsCurrentPage - 1) * DRAFT_BILLS_PER_PAGE;
+    const endIndex = Math.min(startIndex + DRAFT_BILLS_PER_PAGE, filtered.length);
+    const paginated = filtered.slice(startIndex, endIndex);
+
+    const paginationControls = document.getElementById('draft-invoices-pagination');
+    const pageInfo = document.getElementById('draft-invoices-page-info');
+    const btnPrev = document.getElementById('btn-prev-draft-invoice-page');
+    const btnNext = document.getElementById('btn-next-draft-invoice-page');
+
+    if (pageInfo) pageInfo.textContent = `Page ${state.draftBillsCurrentPage} of ${totalPages}`;
+    if (btnPrev) btnPrev.disabled = state.draftBillsCurrentPage === 1;
+    if (btnNext) btnNext.disabled = state.draftBillsCurrentPage === totalPages;
+    if (paginationControls) {
+        paginationControls.style.display = totalPages > 1 ? 'flex' : 'none';
+    }
+
+    paginated.forEach(inv => {
         const amount = Number(inv.total ?? inv.amount ?? 0);
         const status = inv.status || 'Pending';
         const paymentMode = (inv.payment_mode || 'cash').toUpperCase();
@@ -4180,12 +4211,18 @@ function renderInvoicesTable() {
         tbody.appendChild(tr);
     });
 
-    if (!filtered.length) {
+    if (!paginated.length) {
         const tr = document.createElement('tr');
         tr.innerHTML = `<td colspan="8" class="text-center text-muted">No invoices found.</td>`;
         tbody.appendChild(tr);
     }
 }
+
+function changeDraftInvoicesPage(delta) {
+    state.draftBillsCurrentPage += delta;
+    renderInvoicesTable();
+}
+window.changeDraftInvoicesPage = changeDraftInvoicesPage;
 
 let confirmPaymentMode = 'cash';
 
@@ -5823,6 +5860,7 @@ function clearAllFrontendCache() {
     state.activeUploadedFileId = null;
     state.selectedStudentIds = new Set();
     state.invoicesCurrentPage = 1;
+    state.draftBillsCurrentPage = 1;
 
     // Clear any global variables with cached data
     if (typeof studentCart !== 'undefined') {

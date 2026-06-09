@@ -638,6 +638,16 @@
                             </tbody>
                         </table>
                     </div>
+                    <!-- Pagination Controls -->
+                    <div id="draft-invoices-pagination" class="pagination-controls mb-4" style="display: none;">
+                        <button id="btn-prev-draft-invoice-page" class="btn btn-outline btn-sm" onclick="changeDraftInvoicesPage(-1)">
+                            <i class="ph ph-caret-left"></i> Previous
+                        </button>
+                        <span id="draft-invoices-page-info" class="text-sm font-medium">Page 1 of 1</span>
+                        <button id="btn-next-draft-invoice-page" class="btn btn-outline btn-sm" onclick="changeDraftInvoicesPage(1)">
+                            Next <i class="ph ph-caret-right"></i>
+                        </button>
+                    </div>
                 </div>
 
                 
