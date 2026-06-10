@@ -1922,9 +1922,16 @@ async function exportTotalSaleXls(onlyToday = false) {
                    date.getFullYear() === today.getFullYear();
         };
 
-        let paidInvoices = invoiceSource.filter(inv =>
-            String(inv?.status || '').trim().toLowerCase() === 'paid'
-        );
+        const isPuneSchool = (state.activeSchool?.id === 'e381a12e-ab05-426a-adc1-016369954b11' || 
+                              String(state.activeSchool?.name || '').toLowerCase().includes('pune'));
+
+        let paidInvoices = invoiceSource.filter(inv => {
+            const status = String(inv?.status || '').trim().toLowerCase();
+            if (isPuneSchool) {
+                return status === 'paid' || status === 'draft';
+            }
+            return status === 'paid';
+        });
 
         if (onlyToday) {
             paidInvoices = paidInvoices.filter(inv => isToday(inv));
@@ -2153,8 +2160,14 @@ async function exportTotalSaleXls(onlyToday = false) {
                 subHeader.push(`${name} Qty`);
                 subHeader.push(`${name} Size`);
             });
-            topHeader.push('Total Amount', 'Status', 'Payment Mode');
-            subHeader.push('Total Amount', 'Status', 'Payment Mode');
+            topHeader.push('Total Amount');
+            subHeader.push('Total Amount');
+            if (isPuneSchool) {
+                topHeader.push('Status');
+                subHeader.push('Status');
+            }
+            topHeader.push('Payment Mode');
+            subHeader.push('Payment Mode');
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
@@ -2214,17 +2227,20 @@ async function exportTotalSaleXls(onlyToday = false) {
                     return [qty, sizeLabel];
                 });
 
-                rows.push([
+                const rowValues = [
                     invLabel,
                     String(inv.student_name || '-'),
                     getInvoiceStudentStandardLabel(inv),
                     getInvoiceSaleDateLabel(inv),
                     getInvoiceUserLabel(inv),
                     ...articleValues,
-                    Number(amount.toFixed(2)),
-                    String(inv.status || 'Paid'),
-                    'Cash',
-                ]);
+                    Number(amount.toFixed(2))
+                ];
+                if (isPuneSchool) {
+                    rowValues.push(String(inv.status || 'Paid'));
+                }
+                rowValues.push('Cash');
+                rows.push(rowValues);
             });
 
             rows.push([]);
@@ -2234,7 +2250,11 @@ async function exportTotalSaleXls(onlyToday = false) {
                 totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
-            totalsRow.push(Number(grandTotal.toFixed(2)), '', '');
+            totalsRow.push(Number(grandTotal.toFixed(2)));
+            if (isPuneSchool) {
+                totalsRow.push('');
+            }
+            totalsRow.push('');
             rows.push(totalsRow);
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
@@ -2251,8 +2271,9 @@ async function exportTotalSaleXls(onlyToday = false) {
                 sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 1 } });
                 startCol += 2;
             });
-            // Merge the final three columns vertically
-            for (let c = startCol; c < startCol + 3; c++) {
+            // Merge the final columns vertically
+            const finalMergeCount = isPuneSchool ? 3 : 2;
+            for (let c = startCol; c < startCol + finalMergeCount; c++) {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
             }
 
@@ -2297,9 +2318,10 @@ async function exportTotalSaleXls(onlyToday = false) {
                         for (let c = 0; c <= headerRange.e.c; c++) {
                             const cellRef = XLSX.utils.encode_cell({ r, c });
                             sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            const numRightCols = isPuneSchool ? 3 : 2;
                             sheet[cellRef].s = {
                                 font: { bold: true, name: 'Calibri', size: 11 },
-                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2 ? 'right' : 'center') },
+                                alignment: { horizontal: c === 0 ? 'center' : (c >= headerRange.e.c - numRightCols + 1 ? 'right' : 'center') },
                                 border: {
                                     top: { style: 'thin', color: { rgb: 'FF000000' } },
                                     bottom: { style: 'double', color: { rgb: 'FF000000' } }
@@ -2331,11 +2353,15 @@ async function exportTotalSaleXls(onlyToday = false) {
                     let cellAlignment = { horizontal: 'center', vertical: 'center' };
                     if (c === 1 || c === 4) {
                         cellAlignment = { horizontal: 'left', vertical: 'center' };
-                    } else if (c === headerRange.e.c || c === headerRange.e.c - 1 || c === headerRange.e.c - 2) {
-                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    } else {
+                        const numRightCols = isPuneSchool ? 3 : 2;
+                        if (c >= headerRange.e.c - numRightCols + 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        }
                     }
 
-                    if (c >= 5 && c < headerRange.e.c - 2) {
+                    const numRightCols = isPuneSchool ? 3 : 2;
+                    if (c >= 5 && c < headerRange.e.c - numRightCols + 1) {
                         const isQtyCol = (c - 5) % 2 === 0;
                         cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
                     }
@@ -2349,7 +2375,7 @@ async function exportTotalSaleXls(onlyToday = false) {
                     if (isAnyPending) {
                         let bgColor = 'FFFFF9E6'; 
 
-                        if (c >= 5 && c < headerRange.e.c - 2) {
+                        if (c >= 5 && c < headerRange.e.c - numRightCols + 1) {
                             const colIdx = Math.floor((c - 5) / 2);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
@@ -2395,16 +2421,7 @@ async function exportTotalSaleXls(onlyToday = false) {
                     return allowedArticleSet.has(lname);
                 });
                 console.log('exportTotalSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
-            }
-
-            // Build header with two columns per article: Qty and Size
-            const header = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
-            articleColumns.forEach(name => {
-                header.push(`${name} Qty`);
-                header.push(`${name} Size`);
-            });
-            header.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
-
+               // Build header with two columns per article: Qty and Size
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             articleColumns.forEach(name => {
@@ -2413,8 +2430,14 @@ async function exportTotalSaleXls(onlyToday = false) {
                 subHeader.push(`${name} Qty`);
                 subHeader.push(`${name} Size`);
             });
-            topHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
-            subHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
+            topHeader.push('Total Amount');
+            subHeader.push('Total Amount');
+            if (isPuneSchool) {
+                topHeader.push('Status');
+                subHeader.push('Status');
+            }
+            topHeader.push('Payment Mode', 'UTR No.');
+            subHeader.push('Payment Mode', 'UTR No.');
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
@@ -2471,18 +2494,20 @@ async function exportTotalSaleXls(onlyToday = false) {
                     return [qty, sizeLabel];
                 });
 
-                rows.push([
+                const rowValues = [
                     invLabel,
                     String(inv.student_name || '-'),
                     getInvoiceStudentStandardLabel(inv),
                     getInvoiceSaleDateLabel(inv),
                     getInvoiceUserLabel(inv),
                     ...articleValues,
-                    Number(amount.toFixed(2)),
-                    String(inv.status || 'Paid'),
-                    'Online',
-                    String(inv.utr_no || '-'),
-                ]);
+                    Number(amount.toFixed(2))
+                ];
+                if (isPuneSchool) {
+                    rowValues.push(String(inv.status || 'Paid'));
+                }
+                rowValues.push('Online', String(inv.utr_no || '-'));
+                rows.push(rowValues);
             });
 
             rows.push([]);
@@ -2491,7 +2516,11 @@ async function exportTotalSaleXls(onlyToday = false) {
                 totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
-            totalsRow.push(Number(grandTotal.toFixed(2)), '', '', '');
+            totalsRow.push(Number(grandTotal.toFixed(2)));
+            if (isPuneSchool) {
+                totalsRow.push('');
+            }
+            totalsRow.push('', '');
             rows.push(totalsRow);
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
@@ -2504,7 +2533,8 @@ async function exportTotalSaleXls(onlyToday = false) {
                 sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 1 } });
                 startCol2 += 2;
             });
-            for (let c = startCol2; c < startCol2 + 4; c++) {
+            const finalMergeCount2 = isPuneSchool ? 4 : 3;
+            for (let c = startCol2; c < startCol2 + finalMergeCount2; c++) {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
             }
             const headerRange2 = XLSX.utils.decode_range(sheet['!ref']);
@@ -2513,7 +2543,7 @@ async function exportTotalSaleXls(onlyToday = false) {
                     const cellRef = XLSX.utils.encode_cell({ r, c });
                     sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
                     const alignment = { horizontal: 'center', vertical: 'center' };
-                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } } };
+                    const border = { top: { style: 'thin', color: { rgb: 'FF000000' } }, bottom: { style: 'thin', color: { rgb: 'FF000000' } }, left: { style: 'thin', color: { rgb: 'FF000000' } }, right: { style: 'thin', color: { rgb: 'FF000000' } };
                     if (r === 0) {
                         sheet[cellRef].s = {
                             alignment,
@@ -2546,9 +2576,10 @@ async function exportTotalSaleXls(onlyToday = false) {
                         for (let c = 0; c <= headerRange2.e.c; c++) {
                             const cellRef = XLSX.utils.encode_cell({ r, c });
                             sheet[cellRef] = sheet[cellRef] || { t: 's', v: '' };
+                            const numRightCols = isPuneSchool ? 4 : 3;
                             sheet[cellRef].s = {
                                 font: { bold: true, name: 'Calibri', size: 11 },
-                                alignment: { horizontal: c === 0 ? 'center' : (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2 ? 'right' : 'center') },
+                                alignment: { horizontal: c === 0 ? 'center' : (c >= headerRange2.e.c - numRightCols + 1 ? 'right' : 'center') },
                                 border: {
                                     top: { style: 'thin', color: { rgb: 'FF000000' } },
                                     bottom: { style: 'double', color: { rgb: 'FF000000' } }
@@ -2580,11 +2611,15 @@ async function exportTotalSaleXls(onlyToday = false) {
                     let cellAlignment = { horizontal: 'center', vertical: 'center' };
                     if (c === 1 || c === 4) {
                         cellAlignment = { horizontal: 'left', vertical: 'center' };
-                    } else if (c === headerRange2.e.c || c === headerRange2.e.c - 1 || c === headerRange2.e.c - 2) {
-                        cellAlignment = { horizontal: 'right', vertical: 'center' };
+                    } else {
+                        const numRightCols = isPuneSchool ? 4 : 3;
+                        if (c >= headerRange2.e.c - numRightCols + 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        }
                     }
 
-                    if (c >= 5 && c < headerRange2.e.c - 2) {
+                    const numRightCols = isPuneSchool ? 4 : 3;
+                    if (c >= 5 && c < headerRange2.e.c - numRightCols + 1) {
                         const isQtyCol = (c - 5) % 2 === 0;
                         cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
                     }
@@ -2598,7 +2633,7 @@ async function exportTotalSaleXls(onlyToday = false) {
                     if (isAnyPending) {
                         let bgColor = 'FFFFF9E6'; 
 
-                        if (c >= 5 && c < headerRange2.e.c - 2) {
+                        if (c >= 5 && c < headerRange2.e.c - numRightCols + 1) {
                             const colIdx = Math.floor((c - 5) / 2);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
@@ -5513,8 +5548,8 @@ function closeBillModal() {
     closeModal('bill-draft-modal');
 
     const activeTab = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY);
-    if (activeTab === 'shoes') {
-        switchNav('shoes');
+    if (activeTab && activeTab !== 'billing-pos') {
+        switchNav(activeTab);
         return;
     }
 
