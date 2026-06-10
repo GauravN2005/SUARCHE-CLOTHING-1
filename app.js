@@ -2421,6 +2421,7 @@ async function exportTotalSaleXls(onlyToday = false) {
                     return allowedArticleSet.has(lname);
                 });
                 console.log('exportTotalSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
+            }
                // Build header with two columns per article: Qty and Size
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
