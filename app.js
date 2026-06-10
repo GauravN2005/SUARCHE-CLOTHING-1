@@ -2053,6 +2053,49 @@ async function exportTotalSaleXls(onlyToday = false) {
             console.warn('exportTotalSaleXls: error fetching invoice details', err);
         }
 
+        // Build the allowed article set from the current school's catalog so exports only
+        // contain items that belong to the active school.
+        const allowedArticleSet = new Set();
+        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
+            const itemName = String(item?.name || '').trim();
+            const dbField = String(item?.dbField || item?.db_field || '').trim();
+            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+        });
+
+        if (!allowedArticleSet.size && state.activeSchool?.id) {
+            try {
+                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
+                if (catalogResp.ok) {
+                    const catalogPayload = await catalogResp.json();
+                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
+                    catalogItems.forEach((item) => {
+                        const itemName = String(item?.name || item?.item_name || '').trim();
+                        const dbField = String(item?.dbField || item?.db_field || '').trim();
+                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+                    });
+                }
+            } catch (err) {
+                console.warn('exportTotalSaleXls: Error loading active catalog', err);
+            }
+        }
+
+        // CRITICAL: Ensure that all sold items in the invoices being exported are added to
+        // the allowedArticleSet, so they do not get filtered out by current active catalog logic.
+        paidInvoices.forEach((inv) => {
+            const invoiceId = String(inv.id);
+            const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+            detailedItems.forEach(it => {
+                const rawName = String(it?.item_name || it?.dress || '').trim();
+                if (rawName) allowedArticleSet.add(normalizeItemKey(rawName));
+            });
+            const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+            Object.keys(summaryMap).forEach(name => {
+                if (name) allowedArticleSet.add(normalizeItemKey(name));
+            });
+        });
+
         const getInvoiceUserLabel = (inv) => {
             const rawUser = String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim();
             return formatUserLabel(rawUser);
@@ -2113,34 +2156,6 @@ async function exportTotalSaleXls(onlyToday = false) {
 
         console.log('exportTotalSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
 
-        // Build the allowed article set from the current school's catalog so exports only
-        // contain items that belong to the active school.
-        const allowedArticleSet = new Set();
-        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
-            const itemName = String(item?.name || '').trim();
-            const dbField = String(item?.dbField || item?.db_field || '').trim();
-            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
-            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
-        });
-
-        if (!allowedArticleSet.size && state.activeSchool?.id) {
-            try {
-                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
-                if (catalogResp.ok) {
-                    const catalogPayload = await catalogResp.json();
-                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
-                    catalogItems.forEach((item) => {
-                        const itemName = String(item?.name || item?.item_name || '').trim();
-                        const dbField = String(item?.dbField || item?.db_field || '').trim();
-                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
-                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
-                    });
-                }
-            } catch (err) {
-                console.warn('exportTotalSaleXls: Error loading active catalog', err);
-            }
-        }
-
         if (cashInvoices.length) {
             let articleColumns = buildArticleColumnsForInvoices(cashInvoices);
             if (allowedArticleSet.size) {
@@ -2151,14 +2166,12 @@ async function exportTotalSaleXls(onlyToday = false) {
                 console.log('exportTotalSaleXls: Filtered Cash articleColumns to active catalog:', articleColumns);
             }
 
-            // Build two-row header: top row with article categories (merged), second row with Qty/Size labels
+            // Build two-row header: top row with article categories (merged), second row with Shipped/Pending/Size labels
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             articleColumns.forEach(name => {
-                topHeader.push(name);
-                topHeader.push('');
-                subHeader.push(`${name} Qty`);
-                subHeader.push(`${name} Size`);
+                topHeader.push(name, '', '');
+                subHeader.push(`${name} Shipped Qty`, `${name} Pending Qty`, `${name} Size`);
             });
             topHeader.push('Total Amount');
             subHeader.push('Total Amount');
@@ -2171,7 +2184,8 @@ async function exportTotalSaleXls(onlyToday = false) {
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
-            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articleShippedTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articlePendingTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
             const formatSizeAggregate = (itemsForArticle) => {
                 const sizeMap = {};
@@ -2203,28 +2217,42 @@ async function exportTotalSaleXls(onlyToday = false) {
                     const itemsForArticle = detailedItems.filter(it => {
                         const nmRaw = String(it?.item_name || it?.dress || '').trim();
                         const nm = normalizeItemKey(nmRaw);
-                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                        return nm === nameNorm;
                     });
 
-                    let qty = 0;
+                    let shippedQty = 0;
+                    let pendingQty = 0;
                     let sizeLabel = '-';
                     if (itemsForArticle.length) {
-                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        itemsForArticle.forEach(it => {
+                            const { qtyShipped, qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                            shippedQty += qtyShipped;
+                            pendingQty += qtyPending;
+                        });
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
                         // try direct lookup, then normalized-key lookup in summaryMap
-                        qty = Number(summaryMap[name] || 0) || 0;
-                        if (!qty) {
+                        let totalQty = Number(summaryMap[name] || 0) || 0;
+                        if (!totalQty) {
                             for (const k of Object.keys(summaryMap)) {
                                 if (normalizeItemKey(k) === nameNorm) {
-                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    totalQty = Number(summaryMap[k] || 0) || 0;
                                     break;
                                 }
                             }
                         }
+                        const isDraft = String(inv.status || '').toLowerCase() === 'draft';
+                        if (isDraft) {
+                            pendingQty = totalQty;
+                            shippedQty = 0;
+                        } else {
+                            shippedQty = totalQty;
+                            pendingQty = 0;
+                        }
                     }
-                    articleTotals[name] += qty;
-                    return [qty, sizeLabel];
+                    articleShippedTotals[name] += shippedQty;
+                    articlePendingTotals[name] += pendingQty;
+                    return [shippedQty, pendingQty, sizeLabel];
                 });
 
                 const rowValues = [
@@ -2244,10 +2272,11 @@ async function exportTotalSaleXls(onlyToday = false) {
             });
 
             rows.push([]);
-            // Totals row: TOTAL, empty cols then totals per article (qty only), leave size cols blank
+            // Totals row: TOTAL, empty cols then totals per article, leave size cols blank
             const totalsRow = ['TOTAL', '', '', '', ''];
             articleColumns.forEach(name => {
-                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articleShippedTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articlePendingTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
             totalsRow.push(Number(grandTotal.toFixed(2)));
@@ -2259,17 +2288,17 @@ async function exportTotalSaleXls(onlyToday = false) {
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
 
-            // Create merges for category headers (merge the two subcolumns per article)
+            // Create merges for category headers (merge the three subcolumns per article)
             sheet['!merges'] = sheet['!merges'] || [];
             // Merge first five columns vertically
             for (let c = 0; c < 5; c++) {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
             }
-            // Merge article category cells horizontally (each article spans two cols on top row)
+            // Merge article category cells horizontally (each article spans three cols on top row)
             let startCol = 5;
             articleColumns.forEach(() => {
-                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 1 } });
-                startCol += 2;
+                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 2 } });
+                startCol += 3;
             });
             // Merge the final columns vertically
             const finalMergeCount = isPuneSchool ? 3 : 2;
@@ -2362,8 +2391,12 @@ async function exportTotalSaleXls(onlyToday = false) {
 
                     const numRightCols = isPuneSchool ? 3 : 2;
                     if (c >= 5 && c < headerRange.e.c - numRightCols + 1) {
-                        const isQtyCol = (c - 5) % 2 === 0;
-                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                        const colOffset = (c - 5) % 3;
+                        if (colOffset === 0 || colOffset === 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        } else {
+                            cellAlignment = { horizontal: 'center', vertical: 'center' };
+                        }
                     }
 
                     let cellStyle = {
@@ -2376,20 +2409,18 @@ async function exportTotalSaleXls(onlyToday = false) {
                         let bgColor = 'FFFFF9E6'; 
 
                         if (c >= 5 && c < headerRange.e.c - numRightCols + 1) {
-                            const colIdx = Math.floor((c - 5) / 2);
+                            const colIdx = Math.floor((c - 5) / 3);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
                             
                             const itemsForArticle = detailedItems.filter(it => {
                                 const nmRaw = String(it?.item_name || it?.dress || '').trim();
                                 const nm = normalizeItemKey(nmRaw);
-                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                                return nm === articleNorm;
                             });
                             const isThisArticlePending = itemsForArticle.some(it => {
-                                const raw = it?.is_pending;
-                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
-                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
-                                return inferredPending || explicitPending;
+                                const { qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                                return qtyPending > 0;
                             });
 
                             if (isThisArticlePending) {
@@ -2422,14 +2453,12 @@ async function exportTotalSaleXls(onlyToday = false) {
                 });
                 console.log('exportTotalSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
             }
-               // Build header with two columns per article: Qty and Size
+            // Build header with three columns per article: Shipped Qty, Pending Qty, and Size
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             articleColumns.forEach(name => {
-                topHeader.push(name);
-                topHeader.push('');
-                subHeader.push(`${name} Qty`);
-                subHeader.push(`${name} Size`);
+                topHeader.push(name, '', '');
+                subHeader.push(`${name} Shipped Qty`, `${name} Pending Qty`, `${name} Size`);
             });
             topHeader.push('Total Amount');
             subHeader.push('Total Amount');
@@ -2442,7 +2471,8 @@ async function exportTotalSaleXls(onlyToday = false) {
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
-            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articleShippedTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articlePendingTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
             const formatSizeAggregate = (itemsForArticle) => {
                 const sizeMap = {};
@@ -2472,27 +2502,41 @@ async function exportTotalSaleXls(onlyToday = false) {
                     const itemsForArticle = detailedItems.filter(it => {
                         const nmRaw = String(it?.item_name || it?.dress || '').trim();
                         const nm = normalizeItemKey(nmRaw);
-                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                        return nm === nameNorm;
                     });
 
-                    let qty = 0;
+                    let shippedQty = 0;
+                    let pendingQty = 0;
                     let sizeLabel = '-';
                     if (itemsForArticle.length) {
-                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        itemsForArticle.forEach(it => {
+                            const { qtyShipped, qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                            shippedQty += qtyShipped;
+                            pendingQty += qtyPending;
+                        });
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
-                        qty = Number(summaryMap[name] || 0) || 0;
-                        if (!qty) {
+                        let totalQty = Number(summaryMap[name] || 0) || 0;
+                        if (!totalQty) {
                             for (const k of Object.keys(summaryMap)) {
                                 if (normalizeItemKey(k) === nameNorm) {
-                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    totalQty = Number(summaryMap[k] || 0) || 0;
                                     break;
                                 }
                             }
                         }
+                        const isDraft = String(inv.status || '').toLowerCase() === 'draft';
+                        if (isDraft) {
+                            pendingQty = totalQty;
+                            shippedQty = 0;
+                        } else {
+                            shippedQty = totalQty;
+                            pendingQty = 0;
+                        }
                     }
-                    articleTotals[name] += qty;
-                    return [qty, sizeLabel];
+                    articleShippedTotals[name] += shippedQty;
+                    articlePendingTotals[name] += pendingQty;
+                    return [shippedQty, pendingQty, sizeLabel];
                 });
 
                 const rowValues = [
@@ -2514,7 +2558,8 @@ async function exportTotalSaleXls(onlyToday = false) {
             rows.push([]);
             const totalsRow = ['TOTAL', '', '', '', ''];
             articleColumns.forEach(name => {
-                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articleShippedTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articlePendingTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
             totalsRow.push(Number(grandTotal.toFixed(2)));
@@ -2531,8 +2576,8 @@ async function exportTotalSaleXls(onlyToday = false) {
             }
             let startCol2 = 5;
             articleColumns.forEach(() => {
-                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 1 } });
-                startCol2 += 2;
+                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 2 } });
+                startCol2 += 3;
             });
             const finalMergeCount2 = isPuneSchool ? 4 : 3;
             for (let c = startCol2; c < startCol2 + finalMergeCount2; c++) {
@@ -2621,8 +2666,12 @@ async function exportTotalSaleXls(onlyToday = false) {
 
                     const numRightCols = isPuneSchool ? 4 : 3;
                     if (c >= 5 && c < headerRange2.e.c - numRightCols + 1) {
-                        const isQtyCol = (c - 5) % 2 === 0;
-                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                        const colOffset = (c - 5) % 3;
+                        if (colOffset === 0 || colOffset === 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        } else {
+                            cellAlignment = { horizontal: 'center', vertical: 'center' };
+                        }
                     }
 
                     let cellStyle = {
@@ -2635,20 +2684,18 @@ async function exportTotalSaleXls(onlyToday = false) {
                         let bgColor = 'FFFFF9E6'; 
 
                         if (c >= 5 && c < headerRange2.e.c - numRightCols + 1) {
-                            const colIdx = Math.floor((c - 5) / 2);
+                            const colIdx = Math.floor((c - 5) / 3);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
                             
                             const itemsForArticle = detailedItems.filter(it => {
                                 const nmRaw = String(it?.item_name || it?.dress || '').trim();
                                 const nm = normalizeItemKey(nmRaw);
-                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                                return nm === articleNorm;
                             });
                             const isThisArticlePending = itemsForArticle.some(it => {
-                                const raw = it?.is_pending;
-                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
-                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
-                                return inferredPending || explicitPending;
+                                const { qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                                return qtyPending > 0;
                             });
 
                             if (isThisArticlePending) {
@@ -2849,6 +2896,49 @@ async function exportDraftSaleXls(onlyToday = false) {
             console.warn('exportDraftSaleXls: error fetching invoice details', err);
         }
 
+        // Build the allowed article set from the current school's catalog so exports only
+        // contain items that belong to the active school.
+        const allowedArticleSet = new Set();
+        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
+            const itemName = String(item?.name || '').trim();
+            const dbField = String(item?.dbField || item?.db_field || '').trim();
+            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+        });
+
+        if (!allowedArticleSet.size && state.activeSchool?.id) {
+            try {
+                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
+                if (catalogResp.ok) {
+                    const catalogPayload = await catalogResp.json();
+                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
+                    catalogItems.forEach((item) => {
+                        const itemName = String(item?.name || item?.item_name || '').trim();
+                        const dbField = String(item?.dbField || item?.db_field || '').trim();
+                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
+                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
+                    });
+                }
+            } catch (err) {
+                console.warn('exportDraftSaleXls: Error loading active catalog', err);
+            }
+        }
+
+        // CRITICAL: Ensure that all sold items in the invoices being exported are added to
+        // the allowedArticleSet, so they do not get filtered out by current active catalog logic.
+        draftInvoices.forEach((inv) => {
+            const invoiceId = String(inv.id);
+            const detailedItems = invoiceDetailsById.get(invoiceId) || [];
+            detailedItems.forEach(it => {
+                const rawName = String(it?.item_name || it?.dress || '').trim();
+                if (rawName) allowedArticleSet.add(normalizeItemKey(rawName));
+            });
+            const summaryMap = invoiceArticlesById.get(invoiceId) || {};
+            Object.keys(summaryMap).forEach(name => {
+                if (name) allowedArticleSet.add(normalizeItemKey(name));
+            });
+        });
+
         const getInvoiceUserLabel = (inv) => {
             const rawUser = String(inv?.created_by_username || inv?.created_by_name || inv?.created_by || '-').trim();
             return formatUserLabel(rawUser);
@@ -2909,34 +2999,6 @@ async function exportDraftSaleXls(onlyToday = false) {
 
         console.log('exportDraftSaleXls: Building sheets - Cash:', cashInvoices.length, ', Online:', onlineInvoices.length);
 
-        // Build the allowed article set from the current school's catalog so exports only
-        // contain items that belong to the active school.
-        const allowedArticleSet = new Set();
-        (Array.isArray(state.posItems) ? state.posItems : []).forEach((item) => {
-            const itemName = String(item?.name || '').trim();
-            const dbField = String(item?.dbField || item?.db_field || '').trim();
-            if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
-            if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
-        });
-
-        if (!allowedArticleSet.size && state.activeSchool?.id) {
-            try {
-                const catalogResp = await fetch(`${API_BASE}/uniform-catalog/${encodeURIComponent(state.activeSchool.id)}`);
-                if (catalogResp.ok) {
-                    const catalogPayload = await catalogResp.json();
-                    const catalogItems = Array.isArray(catalogPayload?.items) ? catalogPayload.items : [];
-                    catalogItems.forEach((item) => {
-                        const itemName = String(item?.name || item?.item_name || '').trim();
-                        const dbField = String(item?.dbField || item?.db_field || '').trim();
-                        if (itemName) allowedArticleSet.add(normalizeItemKey(itemName));
-                        if (dbField) allowedArticleSet.add(normalizeItemKey(dbField));
-                    });
-                }
-            } catch (err) {
-                console.warn('exportDraftSaleXls: Error loading active catalog', err);
-            }
-        }
-
         const formatSizeAggregate = (itemsForArticle) => {
             const sizeMap = {};
             itemsForArticle.forEach(it => {
@@ -2960,21 +3022,20 @@ async function exportDraftSaleXls(onlyToday = false) {
                 console.log('exportDraftSaleXls: Filtered Cash articleColumns to active catalog:', articleColumns);
             }
 
-            // Build two-row header: top row with article categories (merged), second row with Qty/Size labels
+            // Build two-row header: top row with article categories (merged), second row with Shipped/Pending/Size labels
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             articleColumns.forEach(name => {
-                topHeader.push(name);
-                topHeader.push('');
-                subHeader.push(`${name} Qty`);
-                subHeader.push(`${name} Size`);
+                topHeader.push(name, '', '');
+                subHeader.push(`${name} Shipped Qty`, `${name} Pending Qty`, `${name} Size`);
             });
             topHeader.push('Total Amount', 'Status', 'Payment Mode');
             subHeader.push('Total Amount', 'Status', 'Payment Mode');
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
-            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articleShippedTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articlePendingTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
             cashInvoices.forEach(inv => {
                 const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
@@ -2993,28 +3054,42 @@ async function exportDraftSaleXls(onlyToday = false) {
                     const itemsForArticle = detailedItems.filter(it => {
                         const nmRaw = String(it?.item_name || it?.dress || '').trim();
                         const nm = normalizeItemKey(nmRaw);
-                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                        return nm === nameNorm;
                     });
 
-                    let qty = 0;
+                    let shippedQty = 0;
+                    let pendingQty = 0;
                     let sizeLabel = '-';
                     if (itemsForArticle.length) {
-                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        itemsForArticle.forEach(it => {
+                            const { qtyShipped, qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                            shippedQty += qtyShipped;
+                            pendingQty += qtyPending;
+                        });
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
                         // try direct lookup, then normalized-key lookup in summaryMap
-                        qty = Number(summaryMap[name] || 0) || 0;
-                        if (!qty) {
+                        let totalQty = Number(summaryMap[name] || 0) || 0;
+                        if (!totalQty) {
                             for (const k of Object.keys(summaryMap)) {
                                 if (normalizeItemKey(k) === nameNorm) {
-                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    totalQty = Number(summaryMap[k] || 0) || 0;
                                     break;
                                 }
                             }
                         }
+                        const isDraft = String(inv.status || '').toLowerCase() === 'draft';
+                        if (isDraft) {
+                            pendingQty = totalQty;
+                            shippedQty = 0;
+                        } else {
+                            shippedQty = totalQty;
+                            pendingQty = 0;
+                        }
                     }
-                    articleTotals[name] += qty;
-                    return [qty, sizeLabel];
+                    articleShippedTotals[name] += shippedQty;
+                    articlePendingTotals[name] += pendingQty;
+                    return [shippedQty, pendingQty, sizeLabel];
                 });
 
                 rows.push([
@@ -3031,10 +3106,11 @@ async function exportDraftSaleXls(onlyToday = false) {
             });
 
             rows.push([]);
-            // Totals row: TOTAL, empty cols then totals per article (qty only), leave size cols blank
+            // Totals row: TOTAL, empty cols then totals per article, leave size cols blank
             const totalsRow = ['TOTAL', '', '', '', ''];
             articleColumns.forEach(name => {
-                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articleShippedTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articlePendingTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
             totalsRow.push(Number(grandTotal.toFixed(2)), '', '');
@@ -3042,17 +3118,17 @@ async function exportDraftSaleXls(onlyToday = false) {
 
             const sheet = XLSX.utils.aoa_to_sheet(rows);
 
-            // Create merges for category headers (merge the two subcolumns per article)
+            // Create merges for category headers (merge the three subcolumns per article)
             sheet['!merges'] = sheet['!merges'] || [];
             // Merge first five columns vertically
             for (let c = 0; c < 5; c++) {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
             }
-            // Merge article category cells horizontally (each article spans two cols on top row)
+            // Merge article category cells horizontally (each article spans three cols on top row)
             let startCol = 5;
             articleColumns.forEach(() => {
-                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 1 } });
-                startCol += 2;
+                sheet['!merges'].push({ s: { r: 0, c: startCol }, e: { r: 0, c: startCol + 2 } });
+                startCol += 3;
             });
             // Merge the final three columns vertically
             for (let c = startCol; c < startCol + 3; c++) {
@@ -3138,9 +3214,13 @@ async function exportDraftSaleXls(onlyToday = false) {
                         cellAlignment = { horizontal: 'right', vertical: 'center' };
                     }
 
-                    if (c >= 5 && c < headerRange.e.c - 2) {
-                        const isQtyCol = (c - 5) % 2 === 0;
-                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    if (c >= 5 && c < headerRange.e.c - 3) {
+                        const colOffset = (c - 5) % 3;
+                        if (colOffset === 0 || colOffset === 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        } else {
+                            cellAlignment = { horizontal: 'center', vertical: 'center' };
+                        }
                     }
 
                     let cellStyle = {
@@ -3152,21 +3232,19 @@ async function exportDraftSaleXls(onlyToday = false) {
                     if (isAnyPending) {
                         let bgColor = 'FFFFF9E6'; 
 
-                        if (c >= 5 && c < headerRange.e.c - 2) {
-                            const colIdx = Math.floor((c - 5) / 2);
+                        if (c >= 5 && c < headerRange.e.c - 3) {
+                            const colIdx = Math.floor((c - 5) / 3);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
                             
                             const itemsForArticle = detailedItems.filter(it => {
                                 const nmRaw = String(it?.item_name || it?.dress || '').trim();
                                 const nm = normalizeItemKey(nmRaw);
-                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                                return nm === articleNorm;
                             });
                             const isThisArticlePending = itemsForArticle.some(it => {
-                                const raw = it?.is_pending;
-                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
-                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
-                                return inferredPending || explicitPending;
+                                const { qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                                return qtyPending > 0;
                             });
 
                             if (isThisArticlePending) {
@@ -3200,21 +3278,20 @@ async function exportDraftSaleXls(onlyToday = false) {
                 console.log('exportDraftSaleXls: Filtered Online articleColumns to active catalog:', articleColumns);
             }
 
-            // Build header with two columns per article: Qty and Size
+            // Build header with three columns per article: Shipped Qty, Pending Qty, and Size
             const topHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             const subHeader = ['Invoice ID', 'Student Name', 'Student Standard', 'Sale Date', 'User'];
             articleColumns.forEach(name => {
-                topHeader.push(name);
-                topHeader.push('');
-                subHeader.push(`${name} Qty`);
-                subHeader.push(`${name} Size`);
+                topHeader.push(name, '', '');
+                subHeader.push(`${name} Shipped Qty`, `${name} Pending Qty`, `${name} Size`);
             });
             topHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
             subHeader.push('Total Amount', 'Status', 'Payment Mode', 'UTR No.');
 
             const rows = [topHeader, subHeader];
             let grandTotal = 0;
-            const articleTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articleShippedTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
+            const articlePendingTotals = Object.fromEntries(articleColumns.map((name) => [name, 0]));
 
             onlineInvoices.forEach(inv => {
                 const amount = Number(inv.total ?? inv.amount ?? 0) || 0;
@@ -3231,27 +3308,41 @@ async function exportDraftSaleXls(onlyToday = false) {
                     const itemsForArticle = detailedItems.filter(it => {
                         const nmRaw = String(it?.item_name || it?.dress || '').trim();
                         const nm = normalizeItemKey(nmRaw);
-                        return nm === nameNorm || nm.includes(nameNorm) || nameNorm.includes(nm);
+                        return nm === nameNorm;
                     });
 
-                    let qty = 0;
+                    let shippedQty = 0;
+                    let pendingQty = 0;
                     let sizeLabel = '-';
                     if (itemsForArticle.length) {
-                        qty = itemsForArticle.reduce((s, it) => s + (Number(it?.quantity || it?.qty || 0) || 0), 0);
+                        itemsForArticle.forEach(it => {
+                            const { qtyShipped, qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                            shippedQty += qtyShipped;
+                            pendingQty += qtyPending;
+                        });
                         sizeLabel = formatSizeAggregate(itemsForArticle);
                     } else {
-                        qty = Number(summaryMap[name] || 0) || 0;
-                        if (!qty) {
+                        let totalQty = Number(summaryMap[name] || 0) || 0;
+                        if (!totalQty) {
                             for (const k of Object.keys(summaryMap)) {
                                 if (normalizeItemKey(k) === nameNorm) {
-                                    qty = Number(summaryMap[k] || 0) || 0;
+                                    totalQty = Number(summaryMap[k] || 0) || 0;
                                     break;
                                 }
                             }
                         }
+                        const isDraft = String(inv.status || '').toLowerCase() === 'draft';
+                        if (isDraft) {
+                            pendingQty = totalQty;
+                            shippedQty = 0;
+                        } else {
+                            shippedQty = totalQty;
+                            pendingQty = 0;
+                        }
                     }
-                    articleTotals[name] += qty;
-                    return [qty, sizeLabel];
+                    articleShippedTotals[name] += shippedQty;
+                    articlePendingTotals[name] += pendingQty;
+                    return [shippedQty, pendingQty, sizeLabel];
                 });
 
                 rows.push([
@@ -3271,7 +3362,8 @@ async function exportDraftSaleXls(onlyToday = false) {
             rows.push([]);
             const totalsRow = ['TOTAL', '', '', '', ''];
             articleColumns.forEach(name => {
-                totalsRow.push(Number((articleTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articleShippedTotals[name] || 0).toFixed(2)));
+                totalsRow.push(Number((articlePendingTotals[name] || 0).toFixed(2)));
                 totalsRow.push('');
             });
             totalsRow.push(Number(grandTotal.toFixed(2)), '', '', '');
@@ -3284,8 +3376,8 @@ async function exportDraftSaleXls(onlyToday = false) {
             }
             let startCol2 = 5;
             articleColumns.forEach(() => {
-                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 1 } });
-                startCol2 += 2;
+                sheet['!merges'].push({ s: { r: 0, c: startCol2 }, e: { r: 0, c: startCol2 + 2 } });
+                startCol2 += 3;
             });
             for (let c = startCol2; c < startCol2 + 4; c++) {
                 sheet['!merges'].push({ s: { r: 0, c }, e: { r: 1, c } });
@@ -3367,9 +3459,13 @@ async function exportDraftSaleXls(onlyToday = false) {
                         cellAlignment = { horizontal: 'right', vertical: 'center' };
                     }
 
-                    if (c >= 5 && c < headerRange2.e.c - 2) {
-                        const isQtyCol = (c - 5) % 2 === 0;
-                        cellAlignment = { horizontal: isQtyCol ? 'right' : 'center', vertical: 'center' };
+                    if (c >= 5 && c < headerRange2.e.c - 4) {
+                        const colOffset = (c - 5) % 3;
+                        if (colOffset === 0 || colOffset === 1) {
+                            cellAlignment = { horizontal: 'right', vertical: 'center' };
+                        } else {
+                            cellAlignment = { horizontal: 'center', vertical: 'center' };
+                        }
                     }
 
                     let cellStyle = {
@@ -3381,21 +3477,19 @@ async function exportDraftSaleXls(onlyToday = false) {
                     if (isAnyPending) {
                         let bgColor = 'FFFFF9E6'; 
 
-                        if (c >= 5 && c < headerRange2.e.c - 2) {
-                            const colIdx = Math.floor((c - 5) / 2);
+                        if (c >= 5 && c < headerRange2.e.c - 4) {
+                            const colIdx = Math.floor((c - 5) / 3);
                             const articleName = articleColumns[colIdx];
                             const articleNorm = normalizeItemKey(articleName);
                             
                             const itemsForArticle = detailedItems.filter(it => {
                                 const nmRaw = String(it?.item_name || it?.dress || '').trim();
                                 const nm = normalizeItemKey(nmRaw);
-                                return nm === articleNorm || nm.includes(articleNorm) || articleNorm.includes(nm);
+                                return nm === articleNorm;
                             });
                             const isThisArticlePending = itemsForArticle.some(it => {
-                                const raw = it?.is_pending;
-                                const inferredPending = raw === true || raw === 1 || String(raw) === '1' || String(raw).toLowerCase() === 'true';
-                                const explicitPending = Number(it?.quantity_pending || 0) > 0;
-                                return inferredPending || explicitPending;
+                                const { qtyPending } = getPaperBillDisplayQuantities(it, Number(it?.quantity || 0));
+                                return qtyPending > 0;
                             });
 
                             if (isThisArticlePending) {
@@ -3436,16 +3530,6 @@ async function exportDraftSaleXls(onlyToday = false) {
     }
 }
 
-
-function formatProductColumnLabel(token) {
-    const raw = String(token || '').trim();
-    if (!raw) return 'Item';
-    return raw
-        .split('_')
-        .filter(Boolean)
-        .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-        .join(' ');
-}
 
 async function exportArticleSalesByStandardXls() {
     if (typeof XLSX === 'undefined') {
