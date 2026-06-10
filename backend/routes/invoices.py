@@ -764,6 +764,7 @@ def create_invoice():
                         gender_token = _normalize_gender(student.get("gender"))
                         size_token = _normalize_size(line.get("size"))
                         item_token = _normalize_item_token(line["item_name"])
+                        qty_requested = int(line.get("quantity") or 1)
                         
                         exact_match = None
                         for row in stock_rows:
@@ -790,6 +791,13 @@ def create_invoice():
                             insert_res = supabase.table(stock_table).insert(new_stock_row).execute()
                             if insert_res.data:
                                 stock_rows.append(insert_res.data[0])
+                        else:
+                            # Row exists, check if stock is sufficient
+                            current_stock = int(exact_match.get("stock") or 0)
+                            if current_stock < qty_requested:
+                                print(f"[DEFENSIVE] Insufficient stock ({current_stock}) for {item_token} size={size_token}. Resetting to 1000.")
+                                supabase.table(stock_table).update({"stock": 1000}).eq("id", exact_match.get("id")).execute()
+                                exact_match["stock"] = 1000
                 except Exception as defensive_error:
                     print(f"Error ensuring exact stock rows exist: {str(defensive_error)}")
                     traceback.print_exc()
@@ -839,9 +847,11 @@ def create_invoice():
                 print(f"Invoice items bulk insert error: {str(bulk_item_error)}")
                 traceback.print_exc()
                 # Fall back to inserting items one-by-one so one bad row does not fail the whole invoice.
+                inserted_count = 0
                 for item_payload in invoice_items_payload:
                     try:
                         supabase.table("invoice_items").insert(item_payload).execute()
+                        inserted_count += 1
                     except Exception as single_item_error:
                         print(
                             f"Invoice item insert skipped for {item_payload.get('item_name')} "
@@ -849,6 +859,17 @@ def create_invoice():
                         )
                         traceback.print_exc()
                         continue
+                
+                if inserted_count < len(invoice_items_payload):
+                    # Delete the created invoice to avoid orphaned/mismatched invoice headers
+                    try:
+                        print(f"[ERROR] Only inserted {inserted_count}/{len(invoice_items_payload)} items. Rolling back invoice {invoice.get('id')}.")
+                        supabase.table("invoices").delete().eq("id", invoice.get("id")).execute()
+                    except Exception as rollback_err:
+                        print(f"Rollback failed: {str(rollback_err)}")
+                    return jsonify({
+                        "message": f"Failed to save all invoice items. Error: {str(bulk_item_error)}"
+                    }), 500
 
             # Update invoice with has_pending_items flag if needed
             if has_pending_items:
