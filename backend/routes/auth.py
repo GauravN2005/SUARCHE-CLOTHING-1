@@ -73,6 +73,9 @@ def login():
             user = MOCK_USERS[email]
             password_hash = hash_password(password)
             if user.get("password_hash") == password_hash and user.get("is_active"):
+                role_val = str(user.get("role", "worker")).strip().lower()
+                if role_val != selected_role:
+                    return jsonify({"message": "You are not authorized to log in with this role"}), 401
                 return jsonify({
                     "message": "Login successful",
                     "user": {
@@ -106,6 +109,8 @@ def login():
 
             # Use role from DB as source of truth
             stored_role = str(user.get("role", "worker") or "worker").strip().lower()
+            if stored_role != selected_role:
+                return jsonify({"message": "You are not authorized to log in with this role"}), 401
             
             return jsonify({
                 "message": "Login successful",
