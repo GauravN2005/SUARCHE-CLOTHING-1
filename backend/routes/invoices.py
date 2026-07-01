@@ -14,6 +14,53 @@ except ImportError:
 invoices_bp = Blueprint("invoices", __name__)
 supabase = get_supabase()
 
+
+@invoices_bp.before_request
+def restrict_invoices_bp():
+    role = request.headers.get("X-User-Role", "").strip().lower()
+    restricted_school_id = request.headers.get("X-User-School-Id", "").strip()
+    
+    if role == "viewer":
+        view_args = request.view_args or {}
+        
+        # 1. Check invoice_id in route
+        invoice_id = view_args.get("invoice_id")
+        if invoice_id:
+            response = supabase.table("invoices").select("school_id").eq("id", invoice_id).limit(1).execute()
+            if not response.data or str(response.data[0].get("school_id")) != str(restricted_school_id):
+                return jsonify({"message": "Forbidden: Invoice school mismatch"}), 403
+                
+        # 2. Check school_id in route
+        school_id = view_args.get("school_id")
+        if school_id and str(school_id) != str(restricted_school_id):
+            return jsonify({"message": "Forbidden: School restriction mismatch"}), 403
+            
+        # 3. Check student_id in route
+        student_id = view_args.get("student_id")
+        if student_id:
+            students_table = _resolve_students_table()
+            student_response = supabase.table(students_table).select("school_id").eq("id", student_id).limit(1).execute()
+            if not student_response.data or str(student_response.data[0].get("school_id")) != str(restricted_school_id):
+                return jsonify({"message": "Forbidden: Student restriction mismatch"}), 403
+                
+        # 4. Check POST /invoices body params
+        if request.path == "/invoices" and request.method == "POST":
+            try:
+                data = request.get_json(silent=True) or {}
+                req_school_id = data.get("school_id")
+                req_student_id = data.get("student_id")
+                
+                if req_school_id and str(req_school_id) != str(restricted_school_id):
+                    return jsonify({"message": "Forbidden: School restriction mismatch"}), 403
+                    
+                if req_student_id:
+                    students_table = _resolve_students_table()
+                    student_res = supabase.table(students_table).select("school_id").eq("id", req_student_id).limit(1).execute()
+                    if student_res.data and str(student_res.data[0].get("school_id")) != str(restricted_school_id):
+                        return jsonify({"message": "Forbidden: School restriction mismatch"}), 403
+            except Exception:
+                pass
+
 # When True, stock is expected to be adjusted by DB triggers on invoice_items insert/delete.
 # Default is False because most local setups do not define those triggers.
 # Set USE_DB_STOCK_TRIGGER=true only if your DB is already handling stock movements.

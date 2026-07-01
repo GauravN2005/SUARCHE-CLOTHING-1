@@ -118,6 +118,7 @@
                         <option value="">Select Role</option>
                         <option value="admin">Admin</option>
                         <option value="worker">Worker</option>
+                        <option value="viewer">Viewer</option>
                     </select>
                 </div>
                 <div class="form-group">
@@ -176,6 +177,13 @@
                         <option value="">Select Role</option>
                         <option value="admin">Admin</option>
                         <option value="worker">Worker</option>
+                        <option value="viewer">Viewer</option>
+                    </select>
+                </div>
+                <div class="form-group hidden" id="register-school-group">
+                    <label>School Restriction</label>
+                    <select id="register-school">
+                        <option value="">Select School</option>
                     </select>
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">
@@ -460,10 +468,15 @@
                             </p>
 
                             <input type="file" id="bulk-student-file" accept=".xls,.xlsx,.csv" class="hidden">
-                            <button class="btn btn-primary mt-4"
-                                onclick="document.getElementById('bulk-student-file').click()">
-                                Choose File
-                            </button>
+                            <div class="flex-center gap-2 mt-4">
+                                <button class="btn btn-primary"
+                                    onclick="document.getElementById('bulk-student-file').click()">
+                                    Choose File
+                                </button>
+                                <button class="btn btn-outline" onclick="downloadStudentCSVTemplate()">
+                                    <i class="ph ph-file-csv"></i> Download Template CSV
+                                </button>
+                            </div>
                             <div id="bulk-file-display" class="hidden mt-4">
                                 <span class="badge badge-success" id="bulk-file-name"></span>
                             </div>
@@ -1609,7 +1622,7 @@
 
     <!-- Script Injection -->
         <script src="supabase-config.js"></script>
-    <script src="app.js?v=21"></script>
+    <script src="app.js?v=23"></script>
 
     <!-- Return Items Modal -->
     <div id="return-items-modal" class="modal hidden">

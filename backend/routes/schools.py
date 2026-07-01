@@ -16,6 +16,37 @@ schools_bp = Blueprint("schools", __name__)
 supabase = get_supabase()
 
 
+def check_viewer_access(school_id=None, allowed_tab=None):
+    """
+    Helper to check if the current user (passed via request headers)
+    has permission to access the school/tab.
+    Returns (is_allowed, response_or_none)
+    """
+    role = request.headers.get("X-User-Role", "").strip().lower()
+    restricted_school_id = request.headers.get("X-User-School-Id", "").strip()
+    
+    if role == "viewer":
+        if allowed_tab and allowed_tab not in ["billing", "stocks", "invoices"]:
+            return False, (jsonify({"message": "Forbidden: Tab not allowed for Viewer role"}), 403)
+            
+        if school_id and str(school_id) != str(restricted_school_id):
+            return False, (jsonify({"message": "Forbidden: School restriction mismatch"}), 403)
+            
+    return True, None
+
+
+@schools_bp.before_request
+def restrict_schools_bp():
+    role = request.headers.get("X-User-Role", "").strip().lower()
+    if role == "viewer":
+        path = request.path
+        method = request.method
+        if "/stocks/shoes" in path or "/stocks/school/" in path or "/stocks/upload" in path:
+            return jsonify({"message": "Forbidden for Viewer role"}), 403
+        if path == "/schools" and method == "POST":
+            return jsonify({"message": "Forbidden: Viewer cannot create school"}), 403
+
+
 def _normalize_gender(value):
     token = str(value or "").strip().lower()
     if token in ["boy", "boys", "male", "m"]:
@@ -427,6 +458,16 @@ def _insert_rows_in_chunks(table_name, rows, chunk_size=500):
 def get_schools():
     """Get all schools"""
     try:
+        role = request.headers.get("X-User-Role", "").strip().lower()
+        restricted_school_id = request.headers.get("X-User-School-Id", "").strip()
+        if role == "viewer" and restricted_school_id:
+            response = supabase.table("schools").select("*").eq("id", restricted_school_id).execute()
+            data = response.data if response.data else []
+            return jsonify({
+                "data": data,
+                "count": len(data)
+            }), 200
+
         response = supabase.table("schools").select("*").execute()
         return jsonify({
             "data": response.data if response.data else [],
@@ -569,6 +610,10 @@ def _natural_sort_key(size_str):
 def get_uniform_catalog(school_id):
     """Get uniform catalog for a school"""
     try:
+        is_allowed, err_resp = check_viewer_access(school_id=school_id)
+        if not is_allowed:
+            return err_resp
+
         items = []
         
         # 1. Primary: Fetch pricing configurations directly from uniform_prices_each_school
@@ -720,6 +765,10 @@ def get_stocks():
     """Get stock rows for a school"""
     try:
         school_id = str(request.args.get("school_id", "")).strip()
+        is_allowed, err_resp = check_viewer_access(school_id=school_id)
+        if not is_allowed:
+            return err_resp
+
         stock_table = _resolve_stock_table()
 
         if not stock_table:
@@ -728,12 +777,14 @@ def get_stocks():
         if school_id:
             try:
                 response = supabase.table(stock_table).select("*").eq("school_id", school_id).execute()
+                rows = response.data if response.data else []
             except Exception:
                 response = supabase.table(stock_table).select("*").execute()
+                rows = response.data if response.data else []
+                rows = [row for row in rows if str(row.get("school_id", "")).strip() in ["", school_id]]
         else:
             response = supabase.table(stock_table).select("*").execute()
-
-        rows = response.data if response.data else []
+            rows = response.data if response.data else []
         normalized = []
         for row in rows:
             normalized.append({
@@ -772,6 +823,10 @@ def get_total_sold_report():
     """Get standard-wise sold quantity matrix for products present in school stock table."""
     try:
         school_id = str(request.args.get("school_id", "")).strip()
+        is_allowed, err_resp = check_viewer_access(school_id=school_id)
+        if not is_allowed:
+            return err_resp
+
         if not school_id:
             return jsonify({"success": False, "message": "school_id is required", "columns": [], "rows": []}), 400
 
@@ -897,6 +952,10 @@ def get_total_remaining_report():
     """Get remaining stock records for XLS export in table format."""
     try:
         school_id = str(request.args.get("school_id", "")).strip()
+        is_allowed, err_resp = check_viewer_access(school_id=school_id)
+        if not is_allowed:
+            return err_resp
+
         if not school_id:
             return jsonify({"success": False, "message": "school_id is required", "rows": []}), 400
 
@@ -908,6 +967,7 @@ def get_total_remaining_report():
             stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).order("standard", desc=False).execute().data or []
         except Exception:
             stock_rows = supabase.table(stock_table).select("*").order("standard", desc=False).execute().data or []
+            stock_rows = [row for row in stock_rows if str(row.get("school_id", "")).strip() in ["", school_id]]
 
         # Simple sold-stock calculation: assume an initial uploaded stock value and
         # compute sold = max(0, INITIAL_STOCK_DEFAULT - remaining_stock).

@@ -27,6 +27,27 @@ const getAPIBase = () => {
 const API_BASE = getAPIBase();
 console.log('app.js: Initialized with API_BASE:', API_BASE);
 console.log('app.js: XLSX library available:', typeof XLSX !== 'undefined');
+
+// Interceptor to automatically add user security headers to all API calls
+(function() {
+    const originalFetch = window.fetch;
+    window.fetch = function(url, options = {}) {
+        if (state && state.user) {
+            options.headers = options.headers || {};
+            if (options.headers instanceof Headers) {
+                options.headers.set('X-User-Role', state.user.role || '');
+                options.headers.set('X-User-School-Id', state.user.school_id || '');
+                options.headers.set('X-User-Id', state.user.id || '');
+            } else {
+                options.headers['X-User-Role'] = state.user.role || '';
+                options.headers['X-User-School-Id'] = state.user.school_id || '';
+                options.headers['X-User-Id'] = state.user.id || '';
+            }
+        }
+        return originalFetch(url, options);
+    };
+})();
+
 const STORAGE_USER_KEY = 'sut_user';
 const STORAGE_SCHOOL_KEY = 'sut_school_id';
 const STORAGE_ACTIVE_TAB_KEY = 'sut_active_tab';
@@ -401,6 +422,12 @@ function setPaymentMode(mode) {
 }
 
 function showView(viewId, pushToHistory = true) {
+    if (viewId === 'view-school-select' && state.user?.role === 'viewer') {
+        showToast('Access Denied: You cannot change school.', 'error');
+        showView('app-shell', pushToHistory);
+        return;
+    }
+
     document.querySelectorAll('.view, #app-shell').forEach(el => el.classList.add('hidden'));
     const target = document.getElementById(viewId);
     if (target) target.classList.remove('hidden');
@@ -420,6 +447,8 @@ function showView(viewId, pushToHistory = true) {
 }
 
 function showRegisterModal() {
+    document.getElementById('register-form')?.reset();
+    document.getElementById('register-school-group')?.classList.add('hidden');
     openModal('register-modal');
 }
 
@@ -445,6 +474,48 @@ function applySchoolSelectionRoleAccess() {
     else addSchoolBtn.classList.add('hidden');
 }
 
+function applyViewerAccess() {
+    const isViewer = state.user?.role === 'viewer';
+    
+    // Hide/show Change School button in topbar
+    const changeSchoolBtn = document.querySelector('.active-school-badge button');
+    if (changeSchoolBtn) {
+        if (isViewer) {
+            changeSchoolBtn.classList.add('hidden');
+        } else {
+            changeSchoolBtn.classList.remove('hidden');
+        }
+    }
+
+    // Hide stocks modification panels
+    const stocksUploadPanel = document.querySelector('.stocks-upload-panel');
+    const deleteStockBtn = document.querySelector('#subview-stocks .btn-danger');
+    if (isViewer) {
+        if (stocksUploadPanel) stocksUploadPanel.classList.add('hidden');
+        if (deleteStockBtn) deleteStockBtn.classList.add('hidden');
+    } else {
+        if (stocksUploadPanel) stocksUploadPanel.classList.remove('hidden');
+        if (deleteStockBtn) deleteStockBtn.classList.remove('hidden');
+    }
+
+    // Hide restricted dashboard cards
+    const parentsCard = document.querySelector('.action-card[onclick*="switchNav(\'parents\')"]');
+    const studentsListCard = document.querySelector('.action-card[onclick*="switchNav(\'students-list\')"]');
+    const studentsUploadCard = document.querySelector('.action-card[onclick*="switchNav(\'students-upload\')"]');
+    const shoesCard = document.getElementById('card-shoes');
+
+    if (isViewer) {
+        if (parentsCard) parentsCard.classList.add('hidden');
+        if (studentsListCard) studentsListCard.classList.add('hidden');
+        if (studentsUploadCard) studentsUploadCard.classList.add('hidden');
+        if (shoesCard) shoesCard.classList.add('hidden');
+    } else {
+        if (parentsCard) parentsCard.classList.remove('hidden');
+        if (studentsListCard) studentsListCard.classList.remove('hidden');
+        if (studentsUploadCard) studentsUploadCard.classList.remove('hidden');
+    }
+}
+
 function openAddSchoolModal() {
     if (!isAdminUser()) {
         showToast('Only admin can add school.', 'error');
@@ -460,7 +531,13 @@ function updateTopbarUserInfo() {
         nameEl.textContent = state.user?.displayName || state.user?.name || state.user?.username || state.user?.email || 'User';
     }
     if (roleEl) {
-        roleEl.textContent = state.user?.role === 'admin' ? 'Admin' : 'Worker';
+        if (state.user?.role === 'admin') {
+            roleEl.textContent = 'Admin';
+        } else if (state.user?.role === 'viewer') {
+            roleEl.textContent = 'Viewer';
+        } else {
+            roleEl.textContent = 'Worker';
+        }
     }
 }
 
@@ -587,7 +664,9 @@ function restoreSessionIfAvailable() {
     state.user = user;
     updateTopbarUserInfo();
     fetchSchools().then(() => {
-        if (schoolId) {
+        if (user.role === 'viewer') {
+            state.activeSchool = state.schools.find(s => String(s.id) === String(user.school_id)) || null;
+        } else if (schoolId) {
             state.activeSchool = state.schools.find(s => String(s.id) === schoolId) || null;
         }
 
@@ -595,15 +674,38 @@ function restoreSessionIfAvailable() {
             document.getElementById('active-school-name').textContent = state.activeSchool.name;
             updateTopbarUserInfo();
 
-            // Show all sections/actions for both admin and worker.
-            document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
-            updateShoesSectionVisibility();
+            // Apply viewer access or normal access
+            if (user.role === 'viewer') {
+                applyViewerAccess();
+            } else {
+                // Show all sections/actions for both admin and worker.
+                document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+                updateShoesSectionVisibility();
+                
+                // Reset viewer constraints for normal users
+                const changeSchoolBtn = document.querySelector('.active-school-badge button');
+                if (changeSchoolBtn) changeSchoolBtn.classList.remove('hidden');
+                
+                const stocksUploadPanel = document.querySelector('.stocks-upload-panel');
+                const deleteStockBtn = document.querySelector('#subview-stocks .btn-danger');
+                if (stocksUploadPanel) stocksUploadPanel.classList.remove('hidden');
+                if (deleteStockBtn) deleteStockBtn.classList.remove('hidden');
+                
+                const parentsCard = document.querySelector('.action-card[onclick*="switchNav(\'parents\')"]');
+                const studentsListCard = document.querySelector('.action-card[onclick*="switchNav(\'students-list\')"]');
+                const studentsUploadCard = document.querySelector('.action-card[onclick*="switchNav(\'students-upload\')"]');
+                if (parentsCard) parentsCard.classList.remove('hidden');
+                if (studentsListCard) studentsListCard.classList.remove('hidden');
+                if (studentsUploadCard) studentsUploadCard.classList.remove('hidden');
+            }
 
             showView('app-shell');
             loadUniformCatalog().finally(() => {
                 Promise.all([fetchStudents({ force: true }), fetchInvoices({ force: true })])
                     .finally(() => {
-                        const allowedTabs = new Set(['dashboard', 'students-list', 'students-upload', 'parents', 'billing', 'billing-pos', 'invoices', 'draft-bills', 'stocks']);
+                        const allowedTabs = user.role === 'viewer'
+                            ? new Set(['dashboard', 'billing', 'billing-pos', 'invoices', 'stocks'])
+                            : new Set(['dashboard', 'students-list', 'students-upload', 'parents', 'billing', 'billing-pos', 'invoices', 'draft-bills', 'stocks']);
                         const resolvedTab = allowedTabs.has(activeTab) ? activeTab : 'dashboard';
 
                         if (resolvedTab === 'billing-pos') {
@@ -1058,6 +1160,17 @@ function fetchInvoices(options = {}) {
     }
 
 function switchNav(target, pushToHistory = true) {
+    if (state.user?.role === 'viewer') {
+        const allowedTabsForViewer = new Set(['dashboard', 'billing', 'billing-pos', 'invoices', 'stocks']);
+        if (!allowedTabsForViewer.has(target)) {
+            showToast('Access Denied: You do not have access to this section', 'error');
+            if (target !== 'dashboard') {
+                switchNav('dashboard', pushToHistory);
+            }
+            return;
+        }
+    }
+
     persistActiveTabSession(target);
     document.querySelectorAll('.subview').forEach(el => el.classList.add('hidden'));
     const current = document.getElementById(`subview-${target}`);
@@ -1165,9 +1278,13 @@ function continueToDashboard() {
     document.getElementById('active-school-name').textContent = state.activeSchool.name;
     updateTopbarUserInfo();
 
-    // Show all sections/actions for both admin and worker.
-    document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
-    updateShoesSectionVisibility();
+    if (state.user?.role === 'viewer') {
+        applyViewerAccess();
+    } else {
+        // Show all sections/actions for both admin and worker.
+        document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+        updateShoesSectionVisibility();
+    }
 
     showView('app-shell');
     persistActiveTabSession('dashboard');
@@ -5718,24 +5835,55 @@ function handleLogin(e) {
                     username: data.user?.username || data.user?.name || data.user?.email || 'User',
                     email: data.user?.email,
                     role: data.user?.role,
+                    school_id: data.user?.school_id || null,
                 };
                 updateTopbarUserInfo();
                 persistUserSession();
                 showToast('Logged in successfully');
 
-                // For both roles, always show school selection after login.
-                fetchSchools()
-                    .then(() => {
-                        console.log('[login] Login success - showing school selection for all roles');
-                        applySchoolSelectionRoleAccess();
-                        showView('view-school-select');
-                    })
-                    .catch(err => {
-                        console.error('[login] error fetching schools:', err);
-                        // Still show school selection even if fetch fails (could use cached data)
-                        applySchoolSelectionRoleAccess();
-                        showView('view-school-select');
-                    });
+                if (state.user.role === 'viewer') {
+                    fetchSchools()
+                        .then(() => {
+                            const school = state.schools.find(s => String(s.id) === String(state.user.school_id));
+                            if (school) {
+                                state.activeSchool = school;
+                                persistActiveSchoolSession();
+                                document.getElementById('active-school-name').textContent = state.activeSchool.name;
+                                updateTopbarUserInfo();
+                                
+                                applyViewerAccess();
+                                
+                                showView('app-shell');
+                                persistActiveTabSession('dashboard');
+                                switchNav('dashboard');
+                                
+                                loadUniformCatalog().finally(() => {
+                                    fetchStudents({ force: true });
+                                    fetchInvoices({ force: true });
+                                });
+                            } else {
+                                showToast('Error: Assigned school not found.', 'error');
+                            }
+                        })
+                        .catch(err => {
+                            console.error('[login] error fetching schools:', err);
+                            showToast('Connection error while retrieving school data', 'error');
+                        });
+                } else {
+                    // For other roles (admin/worker), always show school selection after login.
+                    fetchSchools()
+                        .then(() => {
+                            console.log('[login] Login success - showing school selection for all roles');
+                            applySchoolSelectionRoleAccess();
+                            showView('view-school-select');
+                        })
+                        .catch(err => {
+                            console.error('[login] error fetching schools:', err);
+                            // Still show school selection even if fetch fails (could use cached data)
+                            applySchoolSelectionRoleAccess();
+                            showView('view-school-select');
+                        });
+                }
             } else {
                 console.log('[login] login failed with message:', data.message);
                 showToast(data.message || 'Login failed', 'error');
@@ -5750,11 +5898,20 @@ function handleLogin(e) {
 function handleRegister(e) {
     e.preventDefault();
 
+    const role = document.getElementById('register-role').value;
+    const school_id = document.getElementById('register-school')?.value || null;
+
+    if (role === 'viewer' && !school_id) {
+        showToast('Please select a school restriction for the Viewer role', 'error');
+        return;
+    }
+
     const payload = {
         name: document.getElementById('register-name').value,
         email: document.getElementById('register-email').value,
         password: document.getElementById('register-password').value,
-        role: document.getElementById('register-role').value,
+        role: role,
+        school_id: school_id
     };
 
     fetch(`${API_BASE}/register`, {
@@ -5768,6 +5925,7 @@ function handleRegister(e) {
                 showToast('Registration successful');
                 closeModal('register-modal');
                 document.getElementById('register-form').reset();
+                document.getElementById('register-school-group')?.classList.add('hidden');
             } else {
                 showToast(data.message || 'Registration failed', 'error');
             }
@@ -5863,6 +6021,41 @@ function mockImportStudents() {
             console.error('mockImportStudents error', err);
             showToast('Connection error while importing students', 'error');
         });
+}
+
+function downloadStudentCSVTemplate() {
+    const headers = [
+        'sr_no', 'school_id', 'std', 'student_name', 'parent_name', 'mobile_no', 'gender',
+        'shirt', 'skirt', 'pant', 'pina', 'tie', 'belt', 'socks_house', 'socks_school',
+        't_shirt', 'track_pant', 'blazer', 'hair_band', 'house_shoes', 'school_shoes', 'pt_suit'
+    ];
+    
+    const sampleRow = [
+        '1',
+        state.activeSchool?.id || '8bed2d71-a101-4e02-8e48-36bd435d3895',
+        '1',
+        'JOHN DOE',
+        'SMITH DOE',
+        '9876543210',
+        'boys',
+        '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+    ];
+    
+    const csvContent = [
+        headers.join(','),
+        sampleRow.join(',')
+    ].join('\n');
+    
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'students_upload_template.csv');
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Template CSV downloaded successfully.');
 }
 
 function toggleDropdown(studentId) {
@@ -6003,6 +6196,40 @@ function initApp() {
 
     document.getElementById('login-form')?.addEventListener('submit', handleLogin);
     document.getElementById('register-form')?.addEventListener('submit', handleRegister);
+
+    // Dynamic school list selection listener for registration modal
+    const registerRoleEl = document.getElementById('register-role');
+    const registerSchoolGroup = document.getElementById('register-school-group');
+    const registerSchoolSelect = document.getElementById('register-school');
+    
+    registerRoleEl?.addEventListener('change', () => {
+        if (registerRoleEl.value === 'viewer') {
+            registerSchoolGroup?.classList.remove('hidden');
+            if (registerSchoolSelect) {
+                registerSchoolSelect.innerHTML = '<option value="">Select School</option>';
+                if (state.schools && state.schools.length > 0) {
+                    state.schools.forEach(school => {
+                        const opt = document.createElement('option');
+                        opt.value = school.id;
+                        opt.textContent = school.name;
+                        registerSchoolSelect.appendChild(opt);
+                    });
+                } else {
+                    fetchSchools().then(() => {
+                        state.schools.forEach(school => {
+                            const opt = document.createElement('option');
+                            opt.value = school.id;
+                            opt.textContent = school.name;
+                            registerSchoolSelect.appendChild(opt);
+                        });
+                    });
+                }
+            }
+        } else {
+            registerSchoolGroup?.classList.add('hidden');
+            if (registerSchoolSelect) registerSchoolSelect.value = '';
+        }
+    });
     document.getElementById('change-password-form')?.addEventListener('submit', handleChangePassword);
     document.getElementById('add-school-form')?.addEventListener('submit', handleAddSchool);
     document.getElementById('add-student-form')?.addEventListener('submit', handleAddStudent);

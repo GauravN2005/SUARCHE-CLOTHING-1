@@ -34,7 +34,7 @@ CORS(
     origins=CORS_ORIGINS,
     supports_credentials=True,
     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-User-Role", "X-User-School-Id", "X-User-Id"],
 )
 
 # Register blueprints (route modules)

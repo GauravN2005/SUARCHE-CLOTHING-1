@@ -65,7 +65,7 @@ def login():
         if not email or not password or not selected_role:
             return jsonify({"message": "Email, password, and role are required"}), 400
 
-        if selected_role not in ["admin", "worker"]:
+        if selected_role not in ["admin", "worker", "viewer"]:
             return jsonify({"message": "Invalid role selected"}), 400
         
         # Try to authenticate with mock users first (for demo/testing)
@@ -114,7 +114,8 @@ def login():
                     "name": user.get("username"),
                     "username": user.get("username"),
                     "email": user.get("email"),
-                    "role": stored_role
+                    "role": stored_role,
+                    "school_id": user.get("school_id")
                 }
             }), 200
         except Exception as db_error:
@@ -142,8 +143,12 @@ def register():
         if not all([name, email, password, role]):
             return jsonify({"message": "Name, email, password, and role are required"}), 400
 
-        if role not in ["admin", "worker"]:
-            return jsonify({"message": "Role must be admin or worker"}), 400
+        if role not in ["admin", "worker", "viewer"]:
+            return jsonify({"message": "Role must be admin, worker, or viewer"}), 400
+        
+        school_id = data.get("school_id")
+        if role == "viewer" and not school_id:
+            return jsonify({"message": "School selection is required for Viewer role"}), 400
         
         # Validate email format (basic)
         if "@" not in email:
@@ -158,14 +163,18 @@ def register():
         # Hash password
         password_hash = hash_password(password)
         
-        # Insert new user
-        insert_response = supabase.table("users").insert({
+        user_payload = {
             "email": email,
             "username": name,
             "password_hash": password_hash,
             "role": role,
             "is_active": True
-        }).execute()
+        }
+        if role == "viewer" and school_id:
+            user_payload["school_id"] = school_id
+
+        # Insert new user
+        insert_response = supabase.table("users").insert(user_payload).execute()
         
         if not insert_response.data:
             return jsonify({"message": "Failed to create user"}), 500
@@ -176,7 +185,8 @@ def register():
                 "id": insert_response.data[0].get("id"),
                 "name": insert_response.data[0].get("username"),
                 "email": insert_response.data[0].get("email"),
-                "role": insert_response.data[0].get("role")
+                "role": insert_response.data[0].get("role"),
+                "school_id": insert_response.data[0].get("school_id")
             }
         }), 201
         

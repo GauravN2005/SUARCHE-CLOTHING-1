@@ -11,6 +11,24 @@ except ImportError:
 students_bp = Blueprint("students", __name__)
 supabase = get_supabase()
 
+
+def check_viewer_access(school_id=None):
+    role = request.headers.get("X-User-Role", "").strip().lower()
+    restricted_school_id = request.headers.get("X-User-School-Id", "").strip()
+    if role == "viewer":
+        if school_id and str(school_id) != str(restricted_school_id):
+            return False, (jsonify({"message": "Forbidden: School restriction mismatch"}), 403)
+    return True, None
+
+
+@students_bp.before_request
+def restrict_students_bp():
+    role = request.headers.get("X-User-Role", "").strip().lower()
+    if role == "viewer":
+        method = request.method
+        if method != "GET":
+            return jsonify({"message": "Forbidden for Viewer role"}), 403
+
 ITEM_COLUMNS = [
     "shirt",
     "skirt",
@@ -150,6 +168,10 @@ def _read_excel_file(file_obj):
 def get_students_by_school(school_id):
     """Get all students for a specific school using pagination to avoid the 1000 limit"""
     try:
+        is_allowed, err_resp = check_viewer_access(school_id=school_id)
+        if not is_allowed:
+            return err_resp
+
         students_table = _resolve_students_table()
         if not students_table:
             return jsonify({"message": "Students table not found in database"}), 500
@@ -233,6 +255,14 @@ def get_student(student_id):
         students_table = _resolve_students_table()
         if not students_table:
             return jsonify({"message": "Students table not found in database"}), 500
+
+        # Check Viewer school restriction
+        role = request.headers.get("X-User-Role", "").strip().lower()
+        restricted_school_id = request.headers.get("X-User-School-Id", "").strip()
+        if role == "viewer":
+            student_response = supabase.table(students_table).select("school_id").eq("id", student_id).limit(1).execute()
+            if not student_response.data or str(student_response.data[0].get("school_id")) != str(restricted_school_id):
+                return jsonify({"message": "Forbidden: Student restriction mismatch"}), 403
 
         response = supabase.table(students_table).select("*").eq("id", student_id).execute()
         
