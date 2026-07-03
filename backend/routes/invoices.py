@@ -89,23 +89,57 @@ ITEM_COLUMNS = [
 ]
 
 ITEM_TO_STOCK_NAMES = {
-    "shirt": ["shirt", "boy shirt", "girl shirt"],
+    "shirt": ["shirt", "boy shirt", "girl shirt", "boys shirt", "girls shirt"],
+    "boyshirt": ["shirt", "boy shirt", "girl shirt", "boys shirt", "girls shirt"],
+    "girlshirt": ["shirt", "boy shirt", "girl shirt", "boys shirt", "girls shirt"],
+    
     "skirt": ["skirt"],
-    "pant": ["pant"],
-    "pina": ["pina", "pinafore"],
+    
+    "pant": ["pant", "half pant", "pants"],
+    "halfpant": ["pant", "half pant", "pants"],
+    "pants": ["pant", "half pant", "pants"],
+    
+    "pina": ["pina", "pinafore", "girls pina"],
+    "pinafore": ["pina", "pinafore", "girls pina"],
+    "girlspina": ["pina", "pinafore", "girls pina"],
+    
     "tie": ["tie"],
     "belt": ["belt"],
-    "socks_house": ["socks", "house socks", "socks house"],
-    "socks_school": ["socks", "school socks", "socks school"],
+    
+    "socks": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "pt_socks": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "ptsocks": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "socks_house": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "sockshouse": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "socks_school": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    "socksschool": ["socks", "house socks", "socks house", "school socks", "socks school", "pt socks"],
+    
     "t_shirt": ["t shirt", "t-shirt", "t_shirt"],
+    "tshirt": ["t shirt", "t-shirt", "t_shirt"],
+    
     "track_pant": ["track pant", "track_pant"],
+    "trackpant": ["track pant", "track_pant"],
+    
     "blazer": ["blazer"],
-    "hair_band": ["hair band", "hair_band"],
-    "house_shoes": ["house shoes", "house_shoes"],
+    
+    "hair_band": ["hair band", "hair_band", "rubber band", "hair belt"],
+    "hairband": ["hair band", "hair_band", "rubber band", "hair belt"],
+    "hair_belt": ["hair band", "hair_band", "rubber band", "hair belt"],
+    "hairbelt": ["hair band", "hair_band", "rubber band", "hair belt"],
+    
+    "house_shoes": ["house shoes", "house_shoes", "shoes"],
+    "houseshoes": ["house shoes", "house_shoes", "shoes"],
     "school_shoes": ["school shoes", "school_shoes", "shoes"],
+    "schoolshoes": ["school shoes", "school_shoes", "shoes"],
+    "shoes": ["school shoes", "school_shoes", "shoes", "house shoes", "house_shoes"],
+    
     "pt_suit": ["pt suit", "pt_suit", "sports uniform"],
+    "ptsuit": ["pt suit", "pt_suit", "sports uniform"],
     "sports_uniform": ["sports uniform", "pt suit", "pt_suit"],
+    "sportsuniform": ["sports uniform", "pt suit", "pt_suit"],
+    
     "school_bag": ["school bag", "school_bag", "bag"],
+    "schoolbag": ["school bag", "school_bag", "bag"],
 }
 
 
@@ -271,7 +305,7 @@ def _load_stock_rows_for_school(stock_table, school_id):
 
 
 def _pick_price_for_item(stock_rows, item_col, student_std, student_gender, student_size):
-    aliases = [_normalize_item_token(v) for v in ITEM_TO_STOCK_NAMES.get(item_col, [item_col])]
+    aliases = [_normalize_item_token(v) for v in ITEM_TO_STOCK_NAMES.get(_normalize_item_token(item_col), [item_col])]
     std_token = _normalize_standard(student_std)
     gender_token = _normalize_gender(student_gender)
 
