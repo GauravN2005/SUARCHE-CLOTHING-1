@@ -648,7 +648,27 @@ def get_uniform_catalog(school_id):
                         items = _build_catalog_rows(stock_rows, school_id)
                         print(f"[SCHOOLS] Built uniform catalog fallback of {len(items)} items from stock table for school {school_id}")
                 except Exception as e:
-                    print(f"[SCHOOLS] Fallback stock query failed: {e}")
+                    pass
+        # 3. Dynamic Filter: Keep only the sizes present in the uploaded stock table (if stock is uploaded)
+        if items:
+            stock_table = _resolve_stock_table()
+            if stock_table:
+                try:
+                    stock_rows = supabase.table(stock_table).select("item, size").eq("school_id", school_id).execute().data or []
+                    if stock_rows:
+                        available_sizes_by_item = defaultdict(set)
+                        for row in stock_rows:
+                            item_name = _clean_item_name(row.get("item") or row.get("Item") or "").lower()
+                            size = str(row.get("size") or row.get("Size") or "").strip()
+                            if item_name and size:
+                                available_sizes_by_item[item_name].add(size)
+
+                        for item in items:
+                            item_token = item["item_name"].lower()
+                            allowed_sizes = available_sizes_by_item.get(item_token, set())
+                            item["sizes"] = [s for s in item["sizes"] if s in allowed_sizes]
+                except Exception as filter_err:
+                    print(f"[SCHOOLS] Warning: Failed to filter catalog sizes by stock: {filter_err}")
 
         # Fallback for local development: if Supabase returned no items,
         # try to load a pre-generated catalog JSON from backend_data/<school_id>_catalog.json
