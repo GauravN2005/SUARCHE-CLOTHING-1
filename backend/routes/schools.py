@@ -108,6 +108,21 @@ def _clean_item_name(value):
     return cleaned
 
 
+def _canonical_item_name(name):
+    # Normalize spaces and lowercase
+    s = re.sub(r"\s+", " ", str(name or "").strip()).lower()
+    # Normalize boy/boys/girl/girls shirt
+    s = re.sub(r"\bboys?\b", "boy", s)
+    s = re.sub(r"\bgirls?\b", "girl", s)
+    s = re.sub(r"\bpinafore\b", "pina", s)
+    s = re.sub(r"\bshoes?\b", "shoes", s)
+    s = re.sub(r"\bbag\b", "school bag", s)
+    # Remove separators like underscores/dashes
+    s = re.sub(r"[^a-z0-9\s]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 def _infer_db_field(item_name):
     token = re.sub(r"[^a-z0-9]+", "_", str(item_name or "").strip().lower()).strip("_")
     mapping = {
@@ -658,14 +673,22 @@ def get_uniform_catalog(school_id):
                     if stock_rows:
                         available_sizes_by_item = defaultdict(set)
                         for row in stock_rows:
-                            item_name = _clean_item_name(row.get("item") or row.get("Item") or "").lower()
+                            item_name = _canonical_item_name(row.get("item") or row.get("Item") or "")
                             size = str(row.get("size") or row.get("Size") or "").strip()
                             if item_name and size:
                                 available_sizes_by_item[item_name].add(size)
 
                         for item in items:
-                            item_token = item["item_name"].lower()
+                            item_token = _canonical_item_name(item["item_name"])
                             allowed_sizes = available_sizes_by_item.get(item_token, set())
+                            
+                            # Fallback: look for key overlap, e.g. "pina" matches "girls pina"
+                            if not allowed_sizes:
+                                allowed_sizes = set()
+                                for k, sizes in available_sizes_by_item.items():
+                                    if k in item_token or item_token in k:
+                                        allowed_sizes.update(sizes)
+                                        
                             item["sizes"] = [s for s in item["sizes"] if s in allowed_sizes]
                 except Exception as filter_err:
                     print(f"[SCHOOLS] Warning: Failed to filter catalog sizes by stock: {filter_err}")
