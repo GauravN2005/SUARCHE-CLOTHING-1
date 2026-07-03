@@ -1024,14 +1024,21 @@ def get_total_remaining_report():
                     return (1, sizes_order[s_lower], s)
                 return (2, s_lower, s)
 
-        normalized_rows.sort(key=lambda x: (
-            _standard_sort_key(x["standard"]),
+        # Deduplicate rows by (item.lower(), size.lower()) to prevent duplicates in layout representation
+        seen = set()
+        deduplicated_rows = []
+        for row in normalized_rows:
+            key = (row["item"].lower(), row["size"].lower())
+            if key not in seen:
+                seen.add(key)
+                deduplicated_rows.append(row)
+
+        deduplicated_rows.sort(key=lambda x: (
             x["item"].lower(),
-            x["gender"].lower(),
             natural_size_sort_key(x["size"])
         ))
 
-        return jsonify({"success": True, "rows": normalized_rows}), 200
+        return jsonify({"success": True, "rows": deduplicated_rows}), 200
     except Exception as e:
         print(f"Get total remaining report error: {str(e)}")
         return jsonify({"success": False, "message": f"Server error: {str(e)}", "rows": []}), 500
