@@ -678,6 +678,20 @@ def get_uniform_catalog(school_id):
                             if item_name and size:
                                 available_sizes_by_item[item_name].add(size)
 
+                        # Natural size sorting key
+                        def local_size_sort_key(s):
+                            try:
+                                return (0, int(float(str(s).strip())), s)
+                            except ValueError:
+                                sizes_order = {
+                                    "xs": 1, "s": 2, "m": 3, "l": 4, "xl": 5,
+                                    "xxl": 6, "2xl": 6, "3xl": 7, "4xl": 8, "5xl": 9, "-": 99
+                                }
+                                s_lower = str(s).strip().lower()
+                                if s_lower in sizes_order:
+                                    return (1, sizes_order[s_lower], s)
+                                return (2, s_lower, s)
+
                         for item in items:
                             item_token = _canonical_item_name(item["item_name"])
                             allowed_sizes = available_sizes_by_item.get(item_token, set())
@@ -689,7 +703,8 @@ def get_uniform_catalog(school_id):
                                     if k in item_token or item_token in k:
                                         allowed_sizes.update(sizes)
                                         
-                            item["sizes"] = [s for s in item["sizes"] if s in allowed_sizes]
+                            if allowed_sizes:
+                                item["sizes"] = sorted(list(allowed_sizes), key=local_size_sort_key)
                 except Exception as filter_err:
                     print(f"[SCHOOLS] Warning: Failed to filter catalog sizes by stock: {filter_err}")
 
