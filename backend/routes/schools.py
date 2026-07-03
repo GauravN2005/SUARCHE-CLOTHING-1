@@ -993,25 +993,42 @@ def get_total_remaining_report():
             standard = str(row.get("standard") or "").strip()
             item = str(row.get("item") or "").strip()
             gender = str(row.get("gender") or "").strip()
+            size = str(row.get("size") or row.get("Size") or row.get("SIZE") or "").strip()
             stock = _to_int(row.get("stock"), 0)
             # Compute sold stock as difference from the initial uploaded amount.
             sold_stock = max(0, INITIAL_STOCK_DEFAULT - stock)
 
-            if not standard or not item:
+            if not item:
                 continue
 
             normalized_rows.append({
                 "standard": standard,
                 "item": item,
                 "gender": gender,
+                "size": size,
                 "stock": stock,
                 "sold_stock": sold_stock,
             })
 
+        # Natural size sorting key for Python sorting
+        def natural_size_sort_key(s):
+            try:
+                return (0, int(float(str(s).strip())), s)
+            except ValueError:
+                sizes_order = {
+                    "xs": 1, "s": 2, "m": 3, "l": 4, "xl": 5,
+                    "xxl": 6, "2xl": 6, "3xl": 7, "4xl": 8, "5xl": 9, "-": 99
+                }
+                s_lower = str(s).strip().lower()
+                if s_lower in sizes_order:
+                    return (1, sizes_order[s_lower], s)
+                return (2, s_lower, s)
+
         normalized_rows.sort(key=lambda x: (
             _standard_sort_key(x["standard"]),
-            x["item"],
-            x["gender"]
+            x["item"].lower(),
+            x["gender"].lower(),
+            natural_size_sort_key(x["size"])
         ))
 
         return jsonify({"success": True, "rows": normalized_rows}), 200

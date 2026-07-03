@@ -4343,16 +4343,14 @@ function exportTotalRemainingStocksXls() {
             }
 
             const rows = [
-                ['Standard', 'Items', 'Gender', 'Stocks', 'Sold Stock']
+                ['Item', 'Size', 'Available Stock']
             ];
 
             rowsData.forEach((row) => {
                 rows.push([
-                    String(row.standard || ''),
                     String(row.item || ''),
-                    String(row.gender || ''),
-                    Number(row.stock || 0),
-                    Number(row.sold_stock || 0)
+                    String(row.size || ''),
+                    Number(row.stock || 0)
                 ]);
             });
 
