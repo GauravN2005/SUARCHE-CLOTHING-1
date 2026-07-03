@@ -368,8 +368,18 @@ def _build_lines_from_student_uniform(student_row):
     student_std = student_row.get("std")
     student_gender = student_row.get("gender")
 
-    stock_table = _resolve_stock_table()
-    stock_rows = _load_stock_rows_for_school(stock_table, school_id) if stock_table else []
+    # Load pricing and gender rules from uniform_prices_each_school table as primary source
+    try:
+        prices_res = supabase.table("uniform_prices_each_school").select("*").eq("school_id", school_id).execute()
+        pricing_rows = prices_res.data or []
+    except Exception as e:
+        print(f"[INVOICES] Warning: Failed to query uniform_prices_each_school: {e}")
+        pricing_rows = []
+
+    # Fallback to stock table if no pricing rows are returned
+    if not pricing_rows:
+        stock_table = _resolve_stock_table()
+        pricing_rows = _load_stock_rows_for_school(stock_table, school_id) if stock_table else []
 
     lines = []
     for item_col in ITEM_COLUMNS:
@@ -378,7 +388,7 @@ def _build_lines_from_student_uniform(student_row):
             continue
 
         unit_price = _pick_price_for_item(
-            stock_rows=stock_rows,
+            stock_rows=pricing_rows,
             item_col=item_col,
             student_std=student_std,
             student_gender=student_gender,
