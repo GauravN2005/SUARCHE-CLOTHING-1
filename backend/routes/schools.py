@@ -246,7 +246,19 @@ def _build_catalog_rows(price_rows, school_id):
     catalog_rows = []
     for value in grouped.values():
         defaults = value.pop("default_prices", [])
-        sizes = sorted(list(value["sizes"]), key=lambda x: str(x))
+        def size_sort_key(s):
+            try:
+                return (0, int(float(str(s).strip())), s)
+            except ValueError:
+                sizes_order = {
+                    "xs": 1, "s": 2, "m": 3, "l": 4, "xl": 5,
+                    "xxl": 6, "2xl": 6, "3xl": 7, "4xl": 8, "5xl": 9, "-": 99
+                }
+                s_lower = str(s).strip().lower()
+                if s_lower in sizes_order:
+                    return (1, sizes_order[s_lower], s)
+                return (2, s_lower, s)
+        sizes = sorted(list(value["sizes"]), key=size_sort_key)
         value["sizes"] = sizes if sizes else ["XS", "S", "M", "L", "XL"]
         value["default_price"] = round((sum(defaults) / len(defaults)), 2) if defaults else 0
         catalog_rows.append(value)
@@ -616,27 +628,27 @@ def get_uniform_catalog(school_id):
 
         items = []
         
-        # 1. Primary: Fetch pricing configurations directly from uniform_prices_each_school
-        try:
-            prices_res = supabase.table("uniform_prices_each_school").select("*").eq("school_id", school_id).execute()
-            prices_rows = prices_res.data or []
-            if prices_rows:
-                items = _build_catalog_rows(prices_rows, school_id)
-                print(f"[SCHOOLS] Built uniform catalog of {len(items)} items directly from uniform_prices_each_school for school {school_id}")
-        except Exception as e:
-            print(f"[SCHOOLS] Warning: Failed to query uniform_prices_each_school: {e}")
-            
-        # 2. Fallback: If no items found, query school_stocks/stock_table
+        # 1. Primary: Fetch configurations directly from the stock table (uploaded stock)
+        stock_table = _resolve_stock_table()
+        if stock_table:
+            try:
+                stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
+                if stock_rows:
+                    items = _build_catalog_rows(stock_rows, school_id)
+                    print(f"[SCHOOLS] Built uniform catalog of {len(items)} items directly from stock table for school {school_id}")
+            except Exception as e:
+                print(f"[SCHOOLS] Stock query failed: {e}")
+
+        # 2. Fallback: If no stock items found, query uniform_prices_each_school table
         if not items:
-            stock_table = _resolve_stock_table()
-            if stock_table:
-                try:
-                    stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                    if stock_rows:
-                        items = _build_catalog_rows(stock_rows, school_id)
-                        print(f"[SCHOOLS] Built uniform catalog of {len(items)} items from stock table fallback for school {school_id}")
-                except Exception as e:
-                    print(f"[SCHOOLS] Fallback stock query failed: {e}")
+            try:
+                prices_res = supabase.table("uniform_prices_each_school").select("*").eq("school_id", school_id).execute()
+                prices_rows = prices_res.data or []
+                if prices_rows:
+                    items = _build_catalog_rows(prices_rows, school_id)
+                    print(f"[SCHOOLS] Built uniform catalog fallback of {len(items)} items from uniform_prices_each_school for school {school_id}")
+            except Exception as e:
+                print(f"[SCHOOLS] Warning: Failed to query uniform_prices_each_school: {e}")
 
         # Fallback for local development: if Supabase returned no items,
         # try to load a pre-generated catalog JSON from backend_data/<school_id>_catalog.json
