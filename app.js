@@ -109,12 +109,30 @@ const ITEM_ICON_BY_DB_FIELD = {
     socks_house: 'ph-footprints',
     tie: 'img/tie-icon.svg',
     hair_band: 'ph-bandaids',
-    school_bag: 'ph-backpack',
+    school_bag: 'img/school_bag.png',
     pt_suit: 'ph-t-shirt',
     hair_band: 'ph-bandaids',
     hair_belt: 'ph-bandaids',
     pt_socks: 'ph-footprints',
+    sweater: 'img/sweater.png',
+    bow_2nos: 'img/bow_2nos.png',
 };
+
+function showLoadingOverlay(message = 'Generating invoice, please wait...', submessage = 'This may take a few seconds') {
+    const overlay = document.getElementById('loading-overlay');
+    if (overlay) {
+        const titleDiv = overlay.querySelector('div[style*="font-size: 1.15rem"]');
+        const descDiv = overlay.querySelector('div[style*="font-size: 0.85rem"]');
+        if (titleDiv) titleDiv.textContent = message;
+        if (descDiv) descDiv.textContent = submessage;
+        overlay.classList.remove('hidden');
+    }
+}
+
+function hideLoadingOverlay() {
+    document.getElementById('loading-overlay')?.classList.add('hidden');
+}
+
 
 // Item name to image mapping
 const ITEM_IMAGE_MAP = {
@@ -139,6 +157,13 @@ const ITEM_IMAGE_MAP = {
     'school_uniform': 'img/School_Uniform.png',
     't-shirt': 'img/T-Shirt.png',
     'half pant': 'img/Half Pant.png',
+    'sweater': 'img/sweater.png',
+    'school bag': 'img/school_bag.png',
+    'school_bag': 'img/school_bag.png',
+    'bag': 'img/school_bag.png',
+    'bow 2nos': 'img/bow_2nos.png',
+    'bow': 'img/bow_2nos.png',
+    'bow_2nos': 'img/bow_2nos.png',
 };
 
 // Preferred display order for POS item grid
@@ -268,8 +293,32 @@ function isSkirtItem(item) {
     return normalizeItemKey(item?.name || '').includes('skirt');
 }
 
-function getDisplayItemName(item) {
-    const rawName = String(item?.name || '').trim();
+function getDisplayItemName(item, std) {
+    if (!item) return '';
+    let rawName = '';
+    if (typeof item === 'string') {
+        rawName = item.trim();
+    } else {
+        rawName = String(item.name || item.item_name || item.dress || item.Item || '').trim();
+    }
+    
+    const activeSchoolId = String(state.activeSchool?.id || '').trim();
+    if (activeSchoolId === 'd8fe903c-bf21-4fa6-8967-36a886e74dd7') {
+        const cleanStd = String(std || state.activeBillingStudent?.std || getSelectedStudentStandard() || '').trim().toLowerCase();
+        const numMatch = cleanStd.match(/\d+/);
+        const stdNum = numMatch ? parseInt(numMatch[0], 10) : 0;
+        
+        if (stdNum >= 5 && stdNum <= 10) {
+            const normalized = rawName.toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (normalized === 'shirt') {
+                return 'Full Shirt';
+            }
+            if (normalized === 'skirt') {
+                return 'Divider Skirt';
+            }
+        }
+    }
+    
     const normalized = normalizeItemKey(rawName);
     if (normalized === 'boypant' || normalized === 'pant') {
         return 'Pant';
@@ -1713,6 +1762,8 @@ window.deleteInvoice = function (event, invoiceId) {
     const ok = window.confirm('Delete this invoice? All invoice items will be removed and stock will be restored.');
     if (!ok) return;
 
+    showLoadingOverlay('Deleting invoice, please wait...', 'Restoring stock quantities');
+
     fetch(`${API_BASE}/invoices/${invoiceId}`, {
         method: 'DELETE',
     })
@@ -1722,12 +1773,15 @@ window.deleteInvoice = function (event, invoiceId) {
                 showToast(data?.message || 'Invoice deleted and stock restored successfully.');
                 fetchInvoices({ force: true }).finally(() => {
                     if (state.activeSchool?.id) loadStocks();
+                    hideLoadingOverlay();
                 });
                 return;
             }
+            hideLoadingOverlay();
             showToast(data?.message || 'Failed to delete invoice.', 'error');
         })
         .catch(err => {
+            hideLoadingOverlay();
             console.error('deleteInvoice error', err);
             showToast('Connection error while deleting invoice.', 'error');
         });
@@ -1760,7 +1814,7 @@ window.openReturnModal = function (invoiceId) {
                 items.forEach(item => {
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td>${formatProductColumnLabel(item.item_name || item.dress)}${item.size && item.size !== '-' ? ` (${item.size})` : ''}</td>
+                        <td>${getDisplayItemName(item.item_name || item.dress, data?.student?.std)}${item.size && item.size !== '-' ? ` (${item.size})` : ''}</td>
                         <td class="font-medium">${item.quantity}</td>
                         <td>₹${Number(item.unit_price || 0).toFixed(2)}</td>
                         <td class="text-right">
@@ -1946,10 +2000,13 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
         const pendingDescription = isPending ? ' <span style="color: #d32f2f; font-style: italic;">(This item is pending)</span>' : '';
         const pendingColumnContent = `<span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span>`;
 
+        const sizeVal = String(line?.size || '').trim();
+        const sizePrefix = (sizeVal && sizeVal !== '-') ? `[Size: ${sizeVal}] ` : '';
+
         rowsHtml.push(`
             <tr ${rowStyle}>
             <td style="text-align:center">${index + 1}</td>
-            <td>${line?.item_name || line?.dress || '-'}${pendingDescription}</td>
+            <td>${sizePrefix}${getDisplayItemName(line?.item_name || line?.dress || '-', student?.std || student?.student_std)}${pendingDescription}</td>
             <td style="text-align:center; font-weight: bold;">${pendingColumnContent}</td>
             <td style="text-align:center; font-weight: bold;">${quantity}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
@@ -4498,6 +4555,7 @@ window.submitDraftPayment = function () {
     }
 
     closeModal('payment-confirm-modal');
+    showLoadingOverlay();
 
     // First, clear all pending items for this invoice
     fetch(`${API_BASE}/invoices/${invoiceId}/details`)
@@ -4529,6 +4587,7 @@ window.submitDraftPayment = function () {
             })
                 .then(res => res.json().then(data => ({ status: res.status, data })))
                 .then(({ status, data }) => {
+                    hideLoadingOverlay();
                     if (status >= 200 && status < 300) {
                         showToast('Invoice marked as paid successfully.');
                         fetchInvoices({ force: true }).finally(() => {
@@ -4540,6 +4599,7 @@ window.submitDraftPayment = function () {
                     showToast(data?.message || 'Failed to mark invoice as paid.', 'error');
                 })
                 .catch(err => {
+                    hideLoadingOverlay();
                     console.error('markDraftInvoicePaid error', err);
                     showToast('Connection error while marking invoice as paid.', 'error');
                 });
@@ -4676,7 +4736,7 @@ function renderDraftBillsWithPendingItems() {
                 return `
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
                         <div>
-                            <strong>${item.item_name || item.dress || 'Item'}</strong>
+                            <strong>${getDisplayItemName(item.item_name || item.dress || 'Item', inv.student_std)}</strong>
                             <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
                                    ${pendingDisplay} | ${quantity}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
                             </p>
@@ -4939,11 +4999,6 @@ function openAddStudentModal() {
             houseSelect.appendChild(opt);
         });
     }
-
-    setAddStudentPaymentMode('cash');
-    studentCart = {};
-    renderStudentPOSItems('');
-    updateStudentCartUI();
     openModal('add-student-modal');
 }
 
@@ -4983,17 +5038,8 @@ function buildInvoiceCartFromStudentCart() {
     return { cart, priceById, sizeById };
 }
 
-function submitAddStudent(generateInvoice = false) {
+function submitAddStudent() {
     if (!state.activeSchool?.id) return;
-
-    if (generateInvoice && !Object.keys(studentCart).length) {
-        showToast('Please select at least one item to generate invoice.', 'error');
-        return;
-    }
-
-    const uniformItems = buildUniformItemsFromStudentCart();
-    const uniformFields = buildUniformFieldsFromStudentCart();
-    const addStudentUtr = document.getElementById('add-student-utr')?.value?.trim() || '';
 
     const payload = {
         school_id: state.activeSchool.id,
@@ -5003,8 +5049,7 @@ function submitAddStudent(generateInvoice = false) {
         house: document.getElementById('add-student-house')?.value?.trim() || '',
         parent_name: document.getElementById('add-student-parent')?.value?.trim() || '',
         mobile_no: document.getElementById('add-student-parent-phone')?.value?.trim() || '',
-        uniform_items: uniformItems,
-        ...uniformFields,
+        uniform_items: [],
     };
 
     fetch(`${API_BASE}/students`, {
@@ -5030,51 +5075,9 @@ function submitAddStudent(generateInvoice = false) {
                 else state.students.unshift(mappedStudent);
             }
 
-            if (!generateInvoice) {
-                closeModal('add-student-modal');
-                showToast('Student added successfully');
-                fetchStudents({ force: true });
-                return;
-            }
-
-            if (!mappedStudent?.id) {
-                closeModal('add-student-modal');
-                showToast('Student added, but invoice generation failed: missing student ID.', 'error');
-                fetchStudents({ force: true });
-                return;
-            }
-
-            const invoicePaymentMode = addStudentPaymentMode || 'cash';
-            const invoiceUtr = invoicePaymentMode === 'online' ? addStudentUtr : '';
-            if (invoicePaymentMode === 'online' && !invoiceUtr) {
-                showToast('Please enter UTR number for online payment.', 'error');
-                return;
-            }
-
-            const invoiceCart = buildInvoiceCartFromStudentCart();
-            state.activeBillingStudent = mappedStudent;
-            persistActiveBillingStudentSession(mappedStudent.id);
-            state.cart = invoiceCart.cart;
-            state.billingPriceByItemId = invoiceCart.priceById;
-            state.billingSizeByItemId = invoiceCart.sizeById;
-            state.paymentMode = invoicePaymentMode;
-
-            persistInvoice('Paid', invoicePaymentMode, invoiceUtr).then(result => {
-                if (!result.ok) {
-                    closeModal('add-student-modal');
-                    showToast(result.message || 'Student added, but invoice generation failed.', 'error');
-                    fetchStudents({ force: true });
-                    return;
-                }
-
-                closeModal('add-student-modal');
-                showToast('Student added and invoice generated successfully.');
-                switchNav('billing-pos');
-                showPaperBill(String(result.invoiceId), 'Paid', invoicePaymentMode, invoiceUtr, result.invoiceNumber);
-                fetchStudents({ force: true });
-                fetchInvoices({ force: true });
-                loadStocks();
-            });
+            closeModal('add-student-modal');
+            showToast('Student added successfully');
+            fetchStudents({ force: true });
         })
         .catch(err => {
             console.error('handleAddStudent error', err);
@@ -5084,12 +5087,8 @@ function submitAddStudent(generateInvoice = false) {
 
 function handleAddStudent(e) {
     e.preventDefault();
-    submitAddStudent(false);
+    submitAddStudent();
 }
-
-window.generateInvoiceFromAddStudent = function () {
-    submitAddStudent(true);
-};
 
 let currentEditStudentId = null;
 
@@ -5258,6 +5257,9 @@ function startBillingForStudent(studentId) {
     // Reset payment mode and button states using the helper function
     setPaymentMode('cash');
 
+    const checkbox = document.getElementById('full-uniform-set-checkbox');
+    if (checkbox) checkbox.checked = false;
+
     // Fetch fresh invoice data from database (no local cache used)
     fetch(`${API_BASE}/create-invoice/${studentId}`)
         .then(res => res.json())
@@ -5342,7 +5344,90 @@ function renderPOSItems(filterText = '') {
     });
 }
 
+function toggleFullUniformSet(checked) {
+    if (!state.activeBillingStudent) return;
+
+    if (!checked) {
+        state.cart = {};
+        state.billingPriceByItemId = {};
+        renderPOSItems(document.getElementById('search-items')?.value || '');
+        updateCartUI();
+        return;
+    }
+
+    const billingGenderToken = getGenderToken(state.activeBillingStudent?.gender || '');
+
+    state.cart = {};
+
+    state.posItems.forEach(item => {
+        // Only include items that are visible/applicable for this student's standard & gender
+        if (!shouldShowItemForGender(item, billingGenderToken)) return;
+
+        const key = normalizeItemKey(item.name);
+        let qty = 0;
+
+        // Shirt – 2
+        if (key.includes('shirt') && !key.includes('tshirt') && !key.includes('t_shirt')) {
+            qty = 2;
+        }
+        // Pant – 2 (or Skirt / Pina for girls std 1-7)
+        else if ((key.includes('pant') && !key.includes('track')) || key.includes('skirt') || key.includes('pina')) {
+            qty = 2;
+        }
+        // Blazer – 1
+        else if (key === 'blazer') {
+            qty = 1;
+        }
+        // Tie – 1
+        else if (key === 'tie') {
+            qty = 1;
+        }
+        // Belt – 1
+        else if (key === 'belt') {
+            qty = 1;
+        }
+        // Socks – 2
+        else if (key.includes('socks') && !key.includes('pt')) {
+            qty = 2;
+        }
+        // Sweater – 1
+        else if (key === 'sweater') {
+            qty = 1;
+        }
+        // School Bag – 1
+        else if (key === 'schoolbag' || key === 'bag' || key === 'school_bag') {
+            qty = 1;
+        }
+        // T-Shirt – 2
+        else if (key === 'tshirt' || key === 't_shirt') {
+            qty = 2;
+        }
+        // Bow 2nos – 1
+        else if (key === 'bow2nos' || key === 'bow' || key === 'bow_2nos') {
+            qty = 1;
+        }
+
+        if (qty > 0) {
+            state.cart[item.id] = qty;
+            // Resolve unit price
+            const selectedSize = state.billingSizeByItemId[item.id] || '';
+            const resolved = getBillingStudentUnitPrice(item, selectedSize);
+            if (resolved > 0) {
+                state.billingPriceByItemId[item.id] = resolved;
+            }
+        }
+    });
+
+    renderPOSItems(document.getElementById('search-items')?.value || '');
+    updateCartUI();
+}
+
+window.toggleFullUniformSet = toggleFullUniformSet;
+
 function updateItemQty(itemId, change) {
+    const checkbox = document.getElementById('full-uniform-set-checkbox');
+    if (checkbox) checkbox.checked = false;
+
     const current = Number(state.cart[itemId] || 0);
     const next = current + change;
     if (next <= 0) {
@@ -5618,6 +5703,7 @@ function generateInvoice() {
     }
 
     isInvoiceSubmitting = true;
+    showLoadingOverlay();
     const btn = document.getElementById('btn-generate-invoice');
     if (btn) {
         btn.disabled = true;
@@ -5630,6 +5716,7 @@ function generateInvoice() {
     const hasPendingItems = state.pendingItems.size > 0;
 
     persistInvoice('Paid', paymentMode, utrNo).then(result => {
+        hideLoadingOverlay();
         if (!result.ok) {
             showToast(result.message || 'Failed to generate invoice', 'error');
             isInvoiceSubmitting = false;
@@ -5646,6 +5733,14 @@ function generateInvoice() {
         showPaperBill(String(result.invoiceId), 'Paid', paymentMode, utrNo, result.invoiceNumber, result.items || []);
         fetchInvoices({ force: true });
         loadStocks();
+        isInvoiceSubmitting = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.style.opacity = '1';
+        }
+    }).catch(err => {
+        hideLoadingOverlay();
+        showToast('Connection error while generating invoice', 'error');
         isInvoiceSubmitting = false;
         if (btn) {
             btn.disabled = false;
@@ -5693,6 +5788,7 @@ function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber, ite
                 quantity: Number(state.cart[itemId] || 0),
                 unit_price: getBillingUnitPrice(itemId),
                 is_pending: state.pendingItems.has(itemId),
+                size: state.billingSizeByItemId[itemId] || ''
             };
         }).filter(Boolean);
 
@@ -5703,10 +5799,13 @@ function showPaperBill(invoiceId, status, paymentMode, utrNo, invoiceNumber, ite
         subtotal += lineTotal;
         const pendingDisplay = `<span style="color: ${qtyPending > 0 ? '#d32f2f' : '#2e7d32'}; font-weight: bold;">${qtyPending}</span>`;
         
+        const sizeVal = String(line?.size || '').trim();
+        const sizePrefix = (sizeVal && sizeVal !== '-') ? `[Size: ${sizeVal}] ` : '';
+
         rowsHtml.push(`
             <tr>
             <td style="text-align:center">${idx}</td>
-            <td>${line?.item_name || line?.dress || '-'}</td>
+            <td>${sizePrefix}${getDisplayItemName(line?.item_name || line?.dress || '-', s.std)}</td>
             <td style="text-align:center; font-weight: bold;">${pendingDisplay}</td>
             <td style="text-align:center; font-weight: bold;">${quantity}</td>
             <td style="text-align:right">₹${unitPrice.toFixed(2)}</td>
@@ -7099,6 +7198,8 @@ function generateShoeInvoice(isDraft = false) {
     const btn = isDraft ? document.getElementById('btn-draft-shoe-invoice') : document.getElementById('btn-submit-shoe-invoice');
     if (btn) btn.disabled = true;
 
+    showLoadingOverlay();
+
     const payload = {
         school_id: state.activeSchool.id,
         student_id: studentId,
@@ -7114,6 +7215,7 @@ function generateShoeInvoice(isDraft = false) {
     })
     .then(res => res.json())
     .then(data => {
+        hideLoadingOverlay();
         if (btn) btn.disabled = false;
         if (data.success) {
             showToast(data.message || 'Shoe invoice generated successfully!');
@@ -7128,6 +7230,7 @@ function generateShoeInvoice(isDraft = false) {
         }
     })
     .catch(err => {
+        hideLoadingOverlay();
         if (btn) btn.disabled = false;
         console.error('generateShoeInvoice error', err);
         showToast('Connection error while generating shoe invoice', 'error');

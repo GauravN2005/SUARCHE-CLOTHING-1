@@ -556,33 +556,25 @@ def create_school():
                     "message": "School created, but pricing import supports CSV or XLSX only. Please upload a .csv or .xlsx file."
                 }), 201
             stock_rows = _build_stock_rows(rows, school.get("id"))
-            stock_table = _resolve_stock_table()
-            if stock_rows and stock_table:
-                print(f"[SCHOOLS] Parsed {len(stock_rows)} stock rows for school {school.get('id')}")
+            if stock_rows:
+                print(f"[SCHOOLS] Parsed {len(stock_rows)} price rows for school {school.get('id')}")
                 try:
-                    # Attempt to delete existing rows for this school
-                    del_resp = supabase.table(stock_table).delete().eq("school_id", school.get("id")).execute()
-                    print(f"[SCHOOLS] Delete response: {getattr(del_resp, 'status_code', '')} {getattr(del_resp, 'data', '')}")
-                    _insert_rows_in_chunks(stock_table, stock_rows)
-                    # Verify insert by counting rows for this school
-                    try:
-                        verify = supabase.table(stock_table).select("*").eq("school_id", school.get("id")).execute()
-                        count = len(verify.data) if verify.data else 0
-                        print(f"[SCHOOLS] Rows for school {school.get('id')} after insert: {count}")
-                    except Exception as e:
-                        print(f"[SCHOOLS] Verification query failed: {e}")
+                    prices_rows = []
+                    for r in stock_rows:
+                        prices_rows.append({
+                            "school_id": school.get("id"),
+                            "Standard": str(r.get("standard") or ""),
+                            "Item": str(r.get("item") or ""),
+                            "Gender": str(r.get("gender") or ""),
+                            "size": r.get("size") if r.get("size") is not None else None,
+                            "Price": str(r.get("price") or "0"),
+                            "Stock": str(r.get("stock") or "0")
+                        })
+                    supabase.table("uniform_prices_each_school").delete().eq("school_id", school.get("id")).execute()
+                    _insert_rows_in_chunks("uniform_prices_each_school", prices_rows)
+                    print(f"[SCHOOLS] Synced {len(prices_rows)} rows to uniform_prices_each_school for new school")
                 except Exception as e:
-                    print(f"[SCHOOLS] Insert with school_id failed: {e}")
-                    # Fallback for legacy tables that do not include school_id.
-                    bare_rows = [{k: v for k, v in row.items() if k != "school_id"} for row in stock_rows]
-                    _insert_rows_in_chunks(stock_table, bare_rows)
-                    # Verify bare insert count (no school_id)
-                    try:
-                        verify_all = supabase.table(stock_table).select("*").execute()
-                        total = len(verify_all.data) if verify_all.data else 0
-                        print(f"[SCHOOLS] Total rows in {stock_table} after bare insert: {total}")
-                    except Exception as e2:
-                        print(f"[SCHOOLS] Verification after bare insert failed: {e2}")
+                    print(f"[SCHOOLS] Error writing to uniform_prices_each_school: {e}")
         
         return jsonify({
             "message": "School added successfully",
