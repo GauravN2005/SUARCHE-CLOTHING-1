@@ -146,7 +146,7 @@
             </div>
             <form id="login-form" onsubmit="return false;">
                 <div class="form-group">
-                    <label>Role</label>
+                    <label>Role <span class="text-danger">*</span></label>
                     <select id="login-role" required>
                         <option value="">Select Role</option>
                         <option value="admin">Admin</option>
@@ -155,11 +155,11 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Email</label>
+                    <label>Email <span class="text-danger">*</span></label>
                     <input type="email" id="login-email" placeholder="Enter email" required>
                 </div>
                 <div class="form-group">
-                    <label>Password</label>
+                    <label>Password <span class="text-danger">*</span></label>
                     <div class="password-input-wrap" style="position: relative;">
                         <input type="password" id="login-password" placeholder="Enter password" required
                             style="padding-right: 3rem;">
@@ -193,19 +193,19 @@
             </div>
             <form id="register-form" class="modal-body">
                 <div class="form-group">
-                    <label>Full Name</label>
+                    <label>Full Name <span class="text-danger">*</span></label>
                     <input type="text" id="register-name" placeholder="Enter your full name" required>
                 </div>
                 <div class="form-group">
-                    <label>Email</label>
+                    <label>Email <span class="text-danger">*</span></label>
                     <input type="email" id="register-email" placeholder="Enter your email" required>
                 </div>
                 <div class="form-group">
-                    <label>Password</label>
+                    <label>Password <span class="text-danger">*</span></label>
                     <input type="password" id="register-password" placeholder="Enter password" required>
                 </div>
                 <div class="form-group">
-                    <label>Role</label>
+                    <label>Role <span class="text-danger">*</span></label>
                     <select id="register-role" required>
                         <option value="">Select Role</option>
                         <option value="admin">Admin</option>
@@ -237,7 +237,7 @@
             </div>
             <form id="change-password-form" class="modal-body">
                 <div class="form-group">
-                    <label>Current Password</label>
+                    <label>Current Password <span class="text-danger">*</span></label>
                     <div class="password-input-wrap" style="position: relative;">
                         <input type="password" id="current-password" placeholder="Enter current password" required style="padding-right: 3rem;">
                         <button type="button" class="password-toggle-btn"
@@ -249,7 +249,7 @@
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>New Password</label>
+                    <label>New Password <span class="text-danger">*</span></label>
                     <div class="password-input-wrap" style="position: relative;">
                         <input type="password" id="new-password" placeholder="Enter new password" required style="padding-right: 3rem;">
                         <button type="button" class="password-toggle-btn"
@@ -261,7 +261,7 @@
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>Confirm New Password</label>
+                    <label>Confirm New Password <span class="text-danger">*</span></label>
                     <div class="password-input-wrap" style="position: relative;">
                         <input type="password" id="confirm-new-password" placeholder="Confirm new password" required style="padding-right: 3rem;">
                         <button type="button" class="password-toggle-btn"
@@ -315,23 +315,23 @@
             <form id="add-school-form" class="modal-body">
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>School Name</label>
+                        <label>School Name <span class="text-danger">*</span></label>
                         <input type="text" id="add-school-name" required>
                     </div>
                     <div class="form-group">
-                        <label>Contact Person</label>
+                        <label>Contact Person <span class="text-danger">*</span></label>
                         <input type="text" id="add-school-contact-person" required>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label>Address</label>
+                    <label>Address <span class="text-danger">*</span></label>
                     <input type="text" id="add-school-address" required>
                 </div>
 
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>Phone Number</label>
+                        <label>Phone Number <span class="text-danger">*</span></label>
                         <input type="tel" id="add-school-phone" required>
                     </div>
                     <div class="form-group">
@@ -1256,12 +1256,12 @@
             </div>
             <form id="add-student-form" class="modal-body">
                 <div class="form-group">
-                    <label>Student Name</label>
+                    <label>Student Name <span class="text-danger">*</span></label>
                     <input type="text" id="add-student-name" required>
                 </div>
 
                 <div class="form-group">
-                    <label>Standard</label>
+                    <label>Standard <span class="text-danger">*</span></label>
                     <select id="add-student-class" required>
                         <option value="">Select Standard</option>
                         <option value="Nursery">Nursery</option>
@@ -1281,7 +1281,7 @@
                 </div>
 
                 <div class="form-group">
-                    <label>Gender</label>
+                    <label>Gender <span class="text-danger">*</span></label>
                     <select id="add-student-gender" required>
                         <option value="">Select Gender</option>
                         <option value="Boy">Boy</option>
@@ -1292,7 +1292,7 @@
 
                 <div class="form-group">
                     <label>House</label>
-                    <select id="add-student-house" required>
+                    <select id="add-student-house">
                         <option value="">Select House</option>
                         <option value="Cosmos">Cosmos</option>
                         <option value="Oasis">Oasis</option>
@@ -1303,11 +1303,11 @@
 
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>Parent Name</label>
+                        <label>Parent Name <span class="text-danger">*</span></label>
                         <input type="text" id="add-student-parent" required>
                     </div>
                     <div class="form-group">
-                        <label>Parent Phone</label>
+                        <label>Parent Phone <span class="text-danger">*</span></label>
                         <input type="tel" id="add-student-parent-phone" required>
                     </div>
                 </div>
@@ -1328,17 +1328,17 @@
             </div>
             <form id="edit-student-form" class="modal-body">
                 <div class="form-group">
-                    <label>Student Name</label>
+                    <label>Student Name <span class="text-danger">*</span></label>
                     <input type="text" id="edit-student-name" required>
                 </div>
 
                 <div class="form-group">
-                    <label>Class</label>
+                    <label>Class <span class="text-danger">*</span></label>
                     <input type="text" id="edit-student-class" required placeholder="e.g. 10th A">
                 </div>
 
                 <div class="form-group">
-                    <label>Gender</label>
+                    <label>Gender <span class="text-danger">*</span></label>
                     <select id="edit-student-gender" required>
                         <option value="">Select Gender</option>
                         <option value="Boy">Boy</option>
@@ -1349,11 +1349,11 @@
 
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>Parent Name</label>
+                        <label>Parent Name <span class="text-danger">*</span></label>
                         <input type="text" id="edit-student-parent" required>
                     </div>
                     <div class="form-group">
-                        <label>Parent Phone</label>
+                        <label>Parent Phone <span class="text-danger">*</span></label>
                         <input type="tel" id="edit-student-parent-phone" required>
                     </div>
                 </div>
@@ -1389,18 +1389,18 @@
             </div>
             <form id="add-parent-form" class="modal-body">
                 <div class="form-group">
-                    <label>Student Name</label>
+                    <label>Student Name <span class="text-danger">*</span></label>
                     <select id="add-parent-student" required>
                         <option value="">Select Student</option>
                         <!-- Generated by JS -->
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Parent Name</label>
+                    <label>Parent Name <span class="text-danger">*</span></label>
                     <input type="text" id="add-parent-name" required placeholder="Enter parent name">
                 </div>
                 <div class="form-group">
-                    <label>Parent Phone</label>
+                    <label>Parent Phone <span class="text-danger">*</span></label>
                     <input type="tel" id="add-parent-phone" required placeholder="Enter phone number">
                 </div>
                 <div class="modal-footer mt-4 flex-end gap-2">
