@@ -5261,6 +5261,8 @@ function startBillingForStudent(studentId) {
     if (checkbox) checkbox.checked = false;
 
     // Fetch fresh invoice data from database (no local cache used)
+    // Show loading overlay to block UI until draft data is fully loaded
+    showLoadingOverlay('Loading billing data...', 'Please wait while we fetch student data');
     fetch(`${API_BASE}/create-invoice/${studentId}`)
         .then(res => res.json())
         .then(data => {
@@ -5287,10 +5289,12 @@ function startBillingForStudent(studentId) {
 
             renderPOSItems(document.getElementById('search-items')?.value || '');
             updateCartUI();
+            hideLoadingOverlay();
         })
         .catch(err => {
             console.error('Failed to load invoice from database:', err);
             showToast('Failed to load billing data', 'error');
+            hideLoadingOverlay();
         });
 
     switchNav('billing-pos');
@@ -5681,7 +5685,26 @@ function saveAsDraft() {
         showToast('Cannot save empty draft.', 'error');
         return;
     }
+    if (isInvoiceSubmitting) {
+        showToast('A save is already in progress.', 'error');
+        return;
+    }
+
+    isInvoiceSubmitting = true;
+    showLoadingOverlay('Saving draft...', 'Please wait');
+    const draftBtn = document.querySelector('[onclick="saveAsDraft()"]');
+    if (draftBtn) {
+        draftBtn.disabled = true;
+        draftBtn.style.opacity = '0.7';
+    }
+
     persistInvoice('Draft').then(result => {
+        hideLoadingOverlay();
+        isInvoiceSubmitting = false;
+        if (draftBtn) {
+            draftBtn.disabled = false;
+            draftBtn.style.opacity = '1';
+        }
         if (!result.ok) {
             showToast(result.message || 'Failed to save draft', 'error');
             return;
@@ -5689,6 +5712,14 @@ function saveAsDraft() {
         showToast('Invoice saved as draft.');
         updateCartUI();
         showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber, result.items || []);
+    }).catch(err => {
+        hideLoadingOverlay();
+        showToast('Connection error while saving draft', 'error');
+        isInvoiceSubmitting = false;
+        if (draftBtn) {
+            draftBtn.disabled = false;
+            draftBtn.style.opacity = '1';
+        }
     });
 }
 

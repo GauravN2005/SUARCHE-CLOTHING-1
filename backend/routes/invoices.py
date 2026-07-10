@@ -608,15 +608,15 @@ def get_invoices_by_school(school_id):
         return jsonify({"message": f"Server error: {str(e)}"}), 500
         
 def _generate_sequential_invoice_no(school_id=None):
-    """Generates the next sequential invoice number like INV-00001, INV-UNIQUE-00001, or INVSA-00001"""
+    """Generates the next sequential invoice number like INV-00001, INV-UNIQUE-00001, or INVSAV-00001"""
     try:
         school_id_str = str(school_id).strip()
         is_unique_school = (school_id_str == "b83340e5-e2ba-46e8-ab63-19f343fd3db3")
         is_sanjivani_school = (school_id_str == "d8fe903c-bf21-4fa6-8967-36a886e74dd7")
         
         if is_sanjivani_school:
-            prefix = "INVSA-"
-            pattern = "INVSA-%"
+            prefix = "INVSAV-"
+            pattern = "INVSAV-%"
         elif is_unique_school:
             prefix = "INV-UNIQUE-"
             pattern = "INV-UNIQUE-%"
@@ -644,7 +644,7 @@ def _generate_sequential_invoice_no(school_id=None):
         # Fallback to timestamp if something breaks to prevent duplicate errors
         school_id_str = str(school_id).strip() if school_id else ""
         if school_id_str == "d8fe903c-bf21-4fa6-8967-36a886e74dd7":
-            fallback_prefix = "INVSA-"
+            fallback_prefix = "INVSAV-"
         elif school_id_str == "b83340e5-e2ba-46e8-ab63-19f343fd3db3":
             fallback_prefix = "INV-UNIQUE-"
         else:
