@@ -1012,6 +1012,12 @@
                                     </div>
                                 </div>
                                 <div class="card-footer summary-actions">
+                                    <div id="billing-stock-alert" class="hidden mb-3" style="background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; line-height: 1.4;">
+                                        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                                            <div id="billing-stock-alert-text"></div>
+                                            <button type="button" onclick="hideBillingStockAlert()" style="background: none; border: none; color: #991b1b; cursor: pointer; font-weight: bold; padding: 0 4px;" title="Dismiss">&times;</button>
+                                        </div>
+                                    </div>
                                     <button class="btn btn-outline btn-block mb-3" onclick="saveAsDraft()">
                                         <i class="ph ph-bookmark-simple"></i> Save as Draft
                                     </button>
@@ -1734,7 +1740,7 @@
 
     <!-- Script Injection -->
         <script src="supabase-config.js"></script>
-    <script src="app.js?v=27"></script>
+    <script src="app.js?v=28"></script>
 
     <!-- Return Items Modal -->
     <div id="return-items-modal" class="modal hidden">

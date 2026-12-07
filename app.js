@@ -402,19 +402,37 @@ function genId() {
     return Math.random().toString(36).slice(2, 8).toUpperCase();
 }
 
-function showToast(msg, type = 'success') {
+let _toastHideTimer = null;
+let _toastClearTimer = null;
+
+function showToast(msg, type = 'success', durationMs = 2500) {
     const toast = document.getElementById('toast');
     const text = document.getElementById('toast-message');
     if (!toast || !text) return;
+    if (_toastHideTimer) clearTimeout(_toastHideTimer);
+    if (_toastClearTimer) clearTimeout(_toastClearTimer);
     text.textContent = msg;
     toast.style.background = type === 'error' ? 'var(--danger)' : 'var(--bg-card)';
     toast.classList.remove('hidden');
     toast.classList.add('show');
 
-    setTimeout(() => {
+    _toastHideTimer = setTimeout(() => {
         toast.classList.remove('show');
-        setTimeout(() => toast.classList.add('hidden'), 300);
-    }, 2500);
+        _toastClearTimer = setTimeout(() => toast.classList.add('hidden'), 300);
+    }, durationMs);
+}
+
+function showBillingStockAlert(message) {
+    const box = document.getElementById('billing-stock-alert');
+    const text = document.getElementById('billing-stock-alert-text');
+    if (!box || !text) return;
+    text.textContent = message;
+    box.classList.remove('hidden');
+}
+
+function hideBillingStockAlert() {
+    const box = document.getElementById('billing-stock-alert');
+    if (box) box.classList.add('hidden');
 }
 
 function togglePasswordVisibility(inputId, btn) {
@@ -5079,52 +5097,52 @@ window.submitDraftPayment = function () {
     closeModal('payment-confirm-modal');
     showLoadingOverlay();
 
-    // First, clear all pending items for this invoice
-    fetch(`${API_BASE}/invoices/${invoiceId}/details`)
-        .then(res => res.json())
-        .then(data => {
-            const items = Array.isArray(data?.items) ? data.items : [];
-            // Mark all pending items as ready (clear pending status)
-            const pendingItems = items.filter(item => item.is_pending === true);
-            const markReadyPromises = pendingItems.map(item =>
-                fetch(`${API_BASE}/invoices/${invoiceId}/mark-item-ready`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ item_name: item.item_name }),
-                })
-            );
-            return Promise.all(markReadyPromises);
-        })
-        .catch(err => console.warn('Could not clear pending items before marking paid:', err))
-        .finally(() => {
-            // Now mark invoice as paid with correct payment_mode and utr_no
-            fetch(`${API_BASE}/invoices/${invoiceId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    status: 'Paid',
-                    payment_mode: mode,
-                    utr_no: utr || null
-                }),
-            })
-                .then(res => res.json().then(data => ({ status: res.status, data })))
-                .then(({ status, data }) => {
-                    hideLoadingOverlay();
-                    if (status >= 200 && status < 300) {
+    // First attempt atomic Paid transition (stock is validated & deducted on the server before status changes)
+    fetch(`${API_BASE}/invoices/${invoiceId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            status: 'Paid',
+            payment_mode: mode,
+            utr_no: utr || null
+        }),
+    })
+        .then(res => res.json().then(data => ({ status: res.status, data })))
+        .then(({ status, data }) => {
+            if (status >= 200 && status < 300) {
+                // Now clear any pending flags on the newly Paid invoice
+                return fetch(`${API_BASE}/invoices/${invoiceId}/details`)
+                    .then(res => res.json())
+                    .then(detData => {
+                        const items = Array.isArray(detData?.items) ? detData.items : [];
+                        const pendingItems = items.filter(item => item.is_pending === true);
+                        const markReadyPromises = pendingItems.map(item =>
+                            fetch(`${API_BASE}/invoices/${invoiceId}/mark-item-ready`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ item_name: item.item_name }),
+                            })
+                        );
+                        return Promise.all(markReadyPromises);
+                    })
+                    .catch(err => console.warn('Could not clear pending items after marking paid:', err))
+                    .finally(() => {
+                        hideLoadingOverlay();
                         showToast('Invoice marked as paid successfully.');
                         fetchInvoices({ force: true }).finally(() => {
+                            loadStocks();
                             switchNav('billing');
                             openGeneratedInvoice(String(invoiceId));
                         });
-                        return;
-                    }
-                    showToast(data?.message || 'Failed to mark invoice as paid.', 'error');
-                })
-                .catch(err => {
-                    hideLoadingOverlay();
-                    console.error('markDraftInvoicePaid error', err);
-                    showToast('Connection error while marking invoice as paid.', 'error');
-                });
+                    });
+            }
+            hideLoadingOverlay();
+            showToast(data?.message || 'Failed to mark invoice as paid.', 'error', 7500);
+        })
+        .catch(err => {
+            hideLoadingOverlay();
+            console.error('markDraftInvoicePaid error', err);
+            showToast('Connection error while marking invoice as paid.', 'error');
         });
 };
 
@@ -6330,7 +6348,13 @@ function persistInvoice(status, paymentMode, utrNo) {
                 };
             }
 
-            return { ok: false, message: data?.message || 'Failed to store invoice.' };
+            return {
+                ok: false,
+                message: data?.message || 'Failed to store invoice.',
+                code: data?.code || null,
+                suggestDraft: Boolean(data?.suggest_draft),
+                unavailableItems: Array.isArray(data?.unavailable_items) ? data.unavailable_items : [],
+            };
         })
         .catch(err => {
             console.error('persistInvoice error', err);
@@ -6361,6 +6385,7 @@ function saveAsDraft() {
         return;
     }
 
+    hideBillingStockAlert();
     isInvoiceSubmitting = true;
     showLoadingOverlay('Saving draft...', 'Please wait');
     const draftBtn = document.querySelector('[onclick="saveAsDraft()"]');
@@ -6380,7 +6405,8 @@ function saveAsDraft() {
             showToast(result.message || 'Failed to save draft', 'error');
             return;
         }
-        showToast('Invoice saved as draft.');
+        hideBillingStockAlert();
+        showToast('Invoice saved as draft (inventory unchanged).');
         updateCartUI();
         showPaperBill(String(result.invoiceId), 'Draft', null, null, result.invoiceNumber, result.items || []);
     }).catch(err => {
@@ -6404,6 +6430,7 @@ function generateInvoice() {
         return;
     }
 
+    hideBillingStockAlert();
     isInvoiceSubmitting = true;
     showLoadingOverlay();
     const btn = document.getElementById('btn-generate-invoice');
@@ -6420,7 +6447,14 @@ function generateInvoice() {
     persistInvoice('Paid', paymentMode, utrNo).then(result => {
         hideLoadingOverlay();
         if (!result.ok) {
-            showToast(result.message || 'Failed to generate invoice', 'error');
+            const errMsg = result.message || 'Failed to generate invoice';
+            const isStockIssue = result.suggestDraft || result.code === 'INSUFFICIENT_STOCK' || result.code === 'NO_STOCK_INVENTORY';
+            if (isStockIssue) {
+                showBillingStockAlert(errMsg);
+                showToast(errMsg, 'error', 7500);
+            } else {
+                showToast(errMsg, 'error', 4500);
+            }
             isInvoiceSubmitting = false;
             if (btn) {
                 btn.disabled = false;
@@ -6429,6 +6463,7 @@ function generateInvoice() {
             return;
         }
         
+        hideBillingStockAlert();
         showToast('Invoice generated successfully.');
         
         updateCartUI();
