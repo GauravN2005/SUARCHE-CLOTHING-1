@@ -26,7 +26,7 @@ Your School Uniform & Stationery Billing System is ready! Here's your complete s
                                   ↓
 ┌─────────────────────────────────────────────────────────────┐
 │                   SUPABASE DATABASE                          │
-│        https://hsnlgbtiakdcjydvgkzj.supabase.co            │
+│        https://xmctwpxetjixawskikke.supabase.co            │
 │    - users (Authentication)                                 │
 │    - schools (School Information)                           │
 │    - students (Student Records)                             │
@@ -99,7 +99,7 @@ You should see:
 - **Routes**: `backend/routes/`
 
 ### Database
-- **URL**: https://hsnlgbtiakdcjydvgkzj.supabase.co/
+- **URL**: https://xmctwpxetjixawskikke.supabase.co/
 - **Anon Key**: Pre-configured in `supabase-config.js` and `backend/config.py`
 
 ---

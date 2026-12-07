@@ -1,30 +1,29 @@
-# Configuration for Supabase and Flask
+# Configuration for Supabase PostgreSQL and Flask
 import os
 from datetime import timedelta
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
-load_dotenv()
+# Explicitly load environment variables from backend/.env and repo root .env
+# regardless of the working directory the server is launched from.
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_BACKEND_DIR)
+load_dotenv(os.path.join(_BACKEND_DIR, ".env"))
+load_dotenv(os.path.join(_REPO_ROOT, ".env"))
 
-# Supabase Configuration
-SUPABASE_URL = os.getenv(
-    "SUPABASE_URL",
-    "https://your-project-ref.supabase.co/"
-)
-SUPABASE_ANON_KEY = os.getenv(
-    "SUPABASE_ANON_KEY",
-    "your-supabase-anon-key"
-)
+# Supabase / PostgreSQL Configuration (set via environment variables; never hardcode credentials)
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 # Flask Configuration
 FLASK_ENV = os.getenv("FLASK_ENV", "development")
 DEBUG = FLASK_ENV == "development"
 SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-change-in-production")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET", SECRET_KEY)
 
-# CORS Configuration - Support both localhost and production domains
+# CORS Configuration - Explicit origins required when supports_credentials=True
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "https://suarche-clothing-2-frontend.vercel.app")
 DEFAULT_CORS_ORIGINS = [
-    "*",
     "http://localhost:8000",
     "http://localhost:8080",
     "http://localhost:3000",

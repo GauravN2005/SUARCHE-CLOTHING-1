@@ -1,16 +1,19 @@
 // Supabase Configuration
-// This file contains the Supabase credentials and client initialization
+// Disconnected from live client Supabase instance for local fixing/testing.
+const SUPABASE_URL = window.APP_CONFIG?.SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = window.APP_CONFIG?.SUPABASE_ANON_KEY || '';
 
-const SUPABASE_URL = window.APP_CONFIG?.SUPABASE_URL || 'https://your-project-ref.supabase.co/';
-const SUPABASE_ANON_KEY = window.APP_CONFIG?.SUPABASE_ANON_KEY || 'your-supabase-anon-key';
+// Initialize Supabase client only when credentials are configured
+let supabaseClient = null;
 
-// Initialize Supabase client
-let supabaseClient;
-
-try {
-    const { createClient } = window.supabase;
-    supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    console.log('✓ Supabase client initialized successfully');
-} catch (error) {
-    console.error('✗ Failed to initialize Supabase client:', error);
+if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    try {
+        const { createClient } = window.supabase;
+        supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        console.log('✓ Supabase client initialized successfully');
+    } catch (error) {
+        console.error('✗ Failed to initialize Supabase client:', error);
+    }
+} else {
+    console.warn('⚠ Supabase client disconnected (no SUPABASE_URL / SUPABASE_ANON_KEY configured)');
 }

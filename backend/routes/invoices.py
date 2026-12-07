@@ -145,19 +145,32 @@ ITEM_TO_STOCK_NAMES = {
 }
 
 
+_CACHED_STUDENTS_TABLE = None
+_CACHED_STOCK_TABLE = None
+
 def _resolve_students_table():
+    global _CACHED_STUDENTS_TABLE
+    if _CACHED_STUDENTS_TABLE:
+        return _CACHED_STUDENTS_TABLE
+
     candidates = ["students", "student", "samata_students", "samata_school_students"]
     for table_name in candidates:
         try:
             supabase.table(table_name).select("*").limit(1).execute()
+            _CACHED_STUDENTS_TABLE = table_name
             return table_name
         except Exception:
             continue
-    return None
+
+    _CACHED_STUDENTS_TABLE = "students"
+    return _CACHED_STUDENTS_TABLE
 
 
 def _resolve_stock_table():
-    # Keep multiple name variants to support historical typo variants in existing DBs.
+    global _CACHED_STOCK_TABLE
+    if _CACHED_STOCK_TABLE:
+        return _CACHED_STOCK_TABLE
+
     candidates = [
         "school_stocks",
         "stocks",
@@ -175,11 +188,13 @@ def _resolve_stock_table():
         try:
             supabase.table(table_name).select("*").limit(1).execute()
             print(f"[INFO] Using pricing table: {table_name}")
+            _CACHED_STOCK_TABLE = table_name
             return table_name
         except Exception:
             continue
-    print("[ERROR] No pricing table found")
-    return None
+
+    _CACHED_STOCK_TABLE = "school_stocks"
+    return _CACHED_STOCK_TABLE
 
 
 def _update_stock_value(stock_table, stock_id, target_stock):
@@ -443,28 +458,89 @@ def _build_lines_from_student_uniform(student_row):
 
 @invoices_bp.route("/invoices/school/<school_id>", methods=["GET"])
 def get_invoices_by_school(school_id):
-    """Get all invoices for a specific school using pagination to avoid the 1000 limit"""
+    """Get invoices for a specific school with fast SQL ?page=&limit=&status=&search=&date_to= pagination."""
     try:
-        try:
-            all_invoices = []
-            limit = 1000
-            offset = 0
-            while True:
-                response = supabase.table("invoices")\
-                    .select("*")\
-                    .eq("school_id", school_id)\
-                    .order("created_at", desc=True)\
-                    .range(offset, offset + limit - 1)\
-                    .execute()
-                data = response.data or []
-                all_invoices.extend(data)
-                if len(data) < limit:
-                    break
-                offset += limit
-            invoices = all_invoices
-        except Exception as e:
-            print(f"Invoices table lookup skipped: {str(e)}")
-            invoices = []
+        status_filter = str(request.args.get("status") or "all").strip()
+        search_filter = str(request.args.get("search") or "").strip().lower()
+        date_to = str(request.args.get("date_to") or "").strip()
+        page_arg = request.args.get("page")
+        limit_arg = request.args.get("limit")
+        total_count = None
+
+        if page_arg is not None or limit_arg is not None:
+            page = max(1, int(page_arg or 1))
+            page_limit = min(500, max(1, int(limit_arg or 12)))
+            offset_val = (page - 1) * page_limit
+
+            from supabase_client import get_connection, release_connection
+            import psycopg2.extras
+
+            students_table = _resolve_students_table() or "students"
+            conn, pool = get_connection()
+            try:
+                cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                where_parts = ["i.school_id = %s"]
+                params = [str(school_id)]
+
+                if status_filter.lower() in ["paid", "draft"]:
+                    where_parts.append("LOWER(i.status) = %s")
+                    params.append(status_filter.lower())
+                if date_to:
+                    where_parts.append("SUBSTR(CAST(i.created_at AS TEXT), 1, 10) <= %s")
+                    params.append(date_to[:10])
+                if search_filter:
+                    like_pat = f"%{search_filter}%"
+                    where_parts.append(
+                        "(LOWER(COALESCE(i.invoice_number, '')) LIKE %s "
+                        "OR LOWER(COALESCE(i.payment_mode, '')) LIKE %s "
+                        "OR LOWER(COALESCE(i.status, '')) LIKE %s "
+                        "OR LOWER(COALESCE(s.student_name, '')) LIKE %s "
+                        "OR LOWER(COALESCE(s.std, '')) LIKE %s)"
+                    )
+                    params.extend([like_pat, like_pat, like_pat, like_pat, like_pat])
+
+                where_sql = " WHERE " + " AND ".join(where_parts)
+                cursor.execute(
+                    f"SELECT COUNT(*) AS cnt FROM invoices i LEFT JOIN {students_table} s ON s.id = i.student_id{where_sql};",
+                    tuple(params),
+                )
+                total_count = int((cursor.fetchone() or {}).get("cnt") or 0)
+
+                cursor.execute(
+                    f"""SELECT i.* FROM invoices i
+                        LEFT JOIN {students_table} s ON s.id = i.student_id
+                        {where_sql}
+                        ORDER BY i.created_at DESC
+                        LIMIT %s OFFSET %s;""",
+                    tuple(params + [page_limit, offset_val]),
+                )
+                invoices = [dict(r) for r in (cursor.fetchall() or [])]
+                cursor.close()
+            finally:
+                release_connection(conn, pool)
+        else:
+            try:
+                all_invoices = []
+                limit = 1000
+                offset = 0
+                while True:
+                    q = supabase.table("invoices").select("*").eq("school_id", school_id)
+                    if status_filter.lower() in ["paid", "draft"]:
+                        q = q.ilike("status", status_filter)
+                    response = (
+                        q.order("created_at", desc=True)
+                        .range(offset, offset + limit - 1)
+                        .execute()
+                    )
+                    data = response.data or []
+                    all_invoices.extend(data)
+                    if len(data) < limit:
+                        break
+                    offset += limit
+                invoices = all_invoices
+            except Exception as e:
+                print(f"Invoices table lookup skipped: {str(e)}")
+                invoices = []
 
         invoice_ids = [str(row.get("id") or "").strip() for row in invoices if row.get("id")]
         student_ids = [str(row.get("student_id") or "").strip() for row in invoices if row.get("student_id")]
@@ -483,22 +559,31 @@ def get_invoices_by_school(school_id):
             for student_chunk in _chunked(unique_student_ids, 200):
                 if not student_chunk:
                     continue
-                students_response = supabase.table(students_table).select("id, student_name, std").in_("id", student_chunk).execute()
+                students_response = supabase.table(students_table).select("id, student_name, std, parent_name, mobile_no").in_("id", student_chunk).execute()
                 student_rows.extend(students_response.data or [])
 
             student_map = {
                 str(row.get("id") or ""): {
                     "student_name": row.get("student_name"),
                     "std": row.get("std"),
+                    "parent_name": row.get("parent_name"),
+                    "mobile_no": row.get("mobile_no"),
                 }
                 for row in student_rows
             }
 
         if creator_user_ids or creator_texts:
             try:
-                users_response = supabase.table("users").select("id, username, email").execute()
+                unique_creator_ids = list(dict.fromkeys([str(uid).strip() for uid in creator_user_ids if uid]))
+                user_rows = []
+                if unique_creator_ids and not creator_texts:
+                    for uid_chunk in _chunked(unique_creator_ids, 200):
+                        user_rows.extend(supabase.table("users").select("id, username, email").in_("id", uid_chunk).execute().data or [])
+                else:
+                    users_response = supabase.table("users").select("id, username, email").execute()
+                    user_rows = users_response.data or []
 
-                for row in (users_response.data or []):
+                for row in user_rows:
                     display_name = row.get("username") or row.get("email") or "User"
                     creator_map[str(row.get("id") or "")] = display_name
 
@@ -587,6 +672,8 @@ def get_invoices_by_school(school_id):
             student_info = student_map.get(str(row.get("student_id") or "").strip()) or {}
             item["student_name"] = student_info.get("student_name")
             item["student_std"] = student_info.get("std")
+            item["student_parent"] = student_info.get("parent_name")
+            item["student_mobile"] = student_info.get("mobile_no")
             creator_id = str(row.get("created_by_user_id") or "").strip()
             creator_text = str(row.get("created_by") or "").strip().lower()
             item["created_by_username"] = (
@@ -600,6 +687,20 @@ def get_invoices_by_school(school_id):
             item["items"] = items_detail_by_invoice_id.get(invoice_key, [])
             enriched.append(item)
 
+        if total_count is not None:
+            import math
+            page = max(1, int(page_arg or 1))
+            page_limit = min(500, max(1, int(limit_arg or 12)))
+            total_pages = max(1, math.ceil(total_count / page_limit))
+            return jsonify({
+                "data": enriched,
+                "page": page,
+                "limit": page_limit,
+                "total": total_count,
+                "total_pages": total_pages,
+                "has_more": page < total_pages,
+            }), 200
+
         return jsonify({
             "data": enriched
         }), 200
@@ -608,48 +709,48 @@ def get_invoices_by_school(school_id):
         return jsonify({"message": f"Server error: {str(e)}"}), 500
         
 def _generate_sequential_invoice_no(school_id=None):
-    """Generates the next sequential invoice number like INV-00001, INV-UNIQUE-00001, or INVSAV-00001"""
+    """Generates a collision-proof sequential invoice number using PostgreSQL sequence."""
     try:
-        school_id_str = str(school_id).strip()
+        from config import DATABASE_URL
+
+        school_id_str = str(school_id).strip() if school_id else ""
         is_unique_school = (school_id_str == "b83340e5-e2ba-46e8-ab63-19f343fd3db3")
         is_sanjivani_school = (school_id_str == "d8fe903c-bf21-4fa6-8967-36a886e74dd7")
-        
+
         if is_sanjivani_school:
             prefix = "INVSAV-"
-            pattern = "INVSAV-%"
+            seq_name = "invsav_seq"
         elif is_unique_school:
             prefix = "INV-UNIQUE-"
-            pattern = "INV-UNIQUE-%"
+            seq_name = "invunique_seq"
         else:
             prefix = "INV-"
-            pattern = "INV-0%"
-        
-        response = supabase.table("invoices").select("invoice_number").ilike("invoice_number", pattern).order("invoice_number", desc=True).limit(1).execute()
-        
-        last_no = None
-        if response.data and len(response.data) > 0:
-            last_no = response.data[0].get("invoice_number")
-        
-        next_num = 1
-        if last_no and last_no.startswith(prefix):
-            try:
-                numeric_part = last_no.replace(prefix, "").strip()
-                next_num = int(numeric_part) + 1
-            except Exception:
-                next_num = 1
-        
-        return f"{prefix}{next_num:05d}"
+            seq_name = "invoice_number_seq"
+
+        from supabase_client import get_connection, release_connection
+        conn, pool = get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(f"CREATE SEQUENCE IF NOT EXISTS {seq_name} START WITH 100 INCREMENT BY 1;")
+            cursor.execute(f"SELECT nextval('{seq_name}');")
+            seq_val = cursor.fetchone()[0]
+            cursor.close()
+        finally:
+            release_connection(conn, pool)
+
+        return f"{prefix}{seq_val:05d}"
     except Exception as e:
-        print(f"Error generating sequence: {str(e)}")
-        # Fallback to timestamp if something breaks to prevent duplicate errors
+        print(f"[INVOICE_NO] Sequence generator fallback: {e}")
+        import random
+        from datetime import datetime
         school_id_str = str(school_id).strip() if school_id else ""
         if school_id_str == "d8fe903c-bf21-4fa6-8967-36a886e74dd7":
-            fallback_prefix = "INVSAV-"
+            prefix = "INVSAV-"
         elif school_id_str == "b83340e5-e2ba-46e8-ab63-19f343fd3db3":
-            fallback_prefix = "INV-UNIQUE-"
+            prefix = "INV-UNIQUE-"
         else:
-            fallback_prefix = "INV-"
-        return f"{fallback_prefix}{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            prefix = "INV-"
+        return f"{prefix}{datetime.now().strftime('%Y%m%d%H%M%S')}{random.randint(100, 999)}"
 
 @invoices_bp.route("/invoices", methods=["POST"])
 def create_invoice():
@@ -676,11 +777,13 @@ def create_invoice():
         if not students_table:
             return jsonify({"message": "Students table not found in database"}), 500
 
+        student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
+        if not student_resp.data:
+            return jsonify({"message": "Student not found"}), 404
+        student = student_resp.data[0]
+
         if not school_id:
-            student_response = supabase.table(students_table).select("school_id").eq("id", student_id).limit(1).execute()
-            if not student_response.data:
-                return jsonify({"message": "Student not found"}), 404
-            school_id = student_response.data[0].get("school_id")
+            school_id = student.get("school_id")
 
         if not school_id:
             return jsonify({"message": "School ID is required"}), 400
@@ -691,13 +794,9 @@ def create_invoice():
         stock_table = _resolve_stock_table()
         stock_rows = []
         baseline_stock_by_id = {}
-        student = {}
 
         if stock_table:
             try:
-                student_resp = supabase.table(students_table).select("*").eq("id", student_id).limit(1).execute()
-                student = student_resp.data[0] if student_resp.data else {}
-
                 stock_rows = _load_stock_rows_for_school(stock_table, school_id)
                 baseline_stock_by_id = {
                     row.get("id"): int(row.get("stock") or 0)
@@ -813,6 +912,7 @@ def create_invoice():
                 "is_pending": is_pending,
                 "quantity_shipped": qty_shipped,
                 "quantity_pending": qty_pending,
+                "stock_id": best_match_id,
             })
             total += (quantity * unit_price)
 
@@ -838,128 +938,135 @@ def create_invoice():
             "subtotal": subtotal,
             "tax_percent": tax_percent,
             "tax_amount": tax_amount,
-            "total": grand_total
+            "total": grand_total,
         }
         if created_by_user_id:
             invoice_payload["created_by_user_id"] = created_by_user_id
 
-        try:
-            insert_response = supabase.table("invoices").insert(invoice_payload).execute()
-        except Exception as e:
-            error_text = str(e).lower()
-            if created_by_user_id and ("created_by_user_id" in error_text or "column" in error_text or "schema cache" in error_text):
-                invoice_payload.pop("created_by_user_id", None)
-                insert_response = supabase.table("invoices").insert(invoice_payload).execute()
-            else:
-                raise
+        # Prepare line items and decrement map using the exact stock_id matched above
+        decrement_by_stock_id = {}
+        if stock_table and normalized_items:
+            for line in normalized_items:
+                matched_id = line.get("stock_id")
+                if not matched_id and stock_rows:
+                    matched_id = _find_stock_row_id_by_item_and_size(
+                        stock_rows=stock_rows,
+                        item_name=line["item_name"],
+                        item_size=line.get("size"),
+                        school_id=school_id,
+                    )
+                if matched_id:
+                    qty_to_decrement = int(line["quantity"])
+                    decrement_by_stock_id[matched_id] = decrement_by_stock_id.get(matched_id, 0) + qty_to_decrement
 
-        # Debug/log: show what we're about to insert and the stock context
+        invoice_items_payload = []
+        has_pending_items = False
+        for line in normalized_items:
+            is_pending = bool(line.get("is_pending", False))
+            if is_pending:
+                has_pending_items = True
+            invoice_items_payload.append({
+                "item_name": line["item_name"],
+                "quantity": line["quantity"],
+                "size": line["size"],
+                "unit_price": line["unit_price"],
+                "quantity_shipped": line.get("quantity_shipped", 0),
+                "quantity_pending": line.get("quantity_pending", 0),
+            })
+
+        if has_pending_items:
+            invoice_payload["has_pending_items"] = True
+
+        # Check if student has previously purchased any of these items (for alert/warning)
+        duplicate_warnings = []
         try:
-            print(f"[DEBUG] stock_table={stock_table}, stock_rows_count={len(stock_rows) if stock_rows else 0}")
-            print(f"[DEBUG] baseline_stock_ids={list(baseline_stock_by_id.keys())[:10]}")
-            print(f"[DEBUG] normalized_items={normalized_items}")
+            prev_invs = supabase.table("invoices").select("id, invoice_number, status").eq("student_id", student_id).execute().data or []
+            paid_prev_ids = [str(i.get("id")) for i in prev_invs if str(i.get("status") or "").lower() == "paid" and i.get("id")]
+            if paid_prev_ids:
+                prev_items = []
+                for id_chunk in _chunked(paid_prev_ids, 200):
+                    prev_items.extend(supabase.table("invoice_items").select("item_name").in_("invoice_id", id_chunk).execute().data or [])
+                prev_tokens = {_normalize_item_token(pi.get("item_name")) for pi in prev_items if pi.get("item_name")}
+                for line in normalized_items:
+                    if _normalize_item_token(line["item_name"]) in prev_tokens:
+                        duplicate_warnings.append(f"Student has already purchased {line['item_name']} in a previous paid bill.")
         except Exception:
             pass
 
-        if not insert_response.data:
-            return jsonify({"message": "Failed to create invoice"}), 500
+        # Perform atomic database transaction for invoice, items, and stock
+        conn, pool = None, None
+        try:
+            from supabase_client import get_connection, release_connection
+            import psycopg2.extras
 
-        invoice = insert_response.data[0]
+            conn, pool = get_connection()
+            conn.autocommit = False
+            cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        if normalized_items:
-            decrement_by_stock_id = {}
- 
-            if stock_table:
-                try:
-                    for line in normalized_items:
-                        best_match_id = _find_stock_row_id_by_item_and_size(
-                            stock_rows=stock_rows,
-                            item_name=line["item_name"],
-                            item_size=line.get("size"),
-                            school_id=school_id,
-                        )
-                        if best_match_id:
-                            # Decrement stock for the full purchased quantity (including pending)
-                            qty_to_decrement = int(line["quantity"])
-                            decrement_by_stock_id[best_match_id] = decrement_by_stock_id.get(best_match_id, 0) + qty_to_decrement
-                except Exception as e:
-                    print(f"Stock pre-match error: {str(e)}")
-                    traceback.print_exc()
-
-            invoice_items_payload = []
-            has_pending_items = False
-            for line in normalized_items:
-                is_pending = bool(line.get("is_pending", False))
-                if is_pending:
-                    has_pending_items = True
-                item_payload = {
-                    "invoice_id": invoice.get("id"),
-                    "item_name": line["item_name"],
-                    "quantity": line["quantity"],
-                    "size": line["size"],
-                    "unit_price": line["unit_price"],
-                    "quantity_shipped": line.get("quantity_shipped", 0),
-                    "quantity_pending": line.get("quantity_pending", 0),
-                }
-                # Omit is_pending from database write payload as the column may not exist.
-                # It will be derived dynamically on reads.
-                invoice_items_payload.append(item_payload)
-            
-            try:
-                supabase.table("invoice_items").insert(invoice_items_payload).execute()
-            except Exception as bulk_item_error:
-                print(f"Invoice items bulk insert error: {str(bulk_item_error)}")
-                traceback.print_exc()
-                # Fall back to inserting items one-by-one so one bad row does not fail the whole invoice.
-                inserted_count = 0
-                for item_payload in invoice_items_payload:
-                    try:
-                        supabase.table("invoice_items").insert(item_payload).execute()
-                        inserted_count += 1
-                    except Exception as single_item_error:
-                        print(
-                            f"Invoice item insert skipped for {item_payload.get('item_name')} "
-                            f"size={item_payload.get('size')}: {str(single_item_error)}"
-                        )
-                        traceback.print_exc()
-                        continue
-                
-                if inserted_count < len(invoice_items_payload):
-                    # Delete the created invoice to avoid orphaned/mismatched invoice headers
-                    try:
-                        print(f"[ERROR] Only inserted {inserted_count}/{len(invoice_items_payload)} items. Rolling back invoice {invoice.get('id')}.")
-                        supabase.table("invoices").delete().eq("id", invoice.get("id")).execute()
-                    except Exception as rollback_err:
-                        print(f"Rollback failed: {str(rollback_err)}")
-                    return jsonify({
-                        "message": f"Failed to save all invoice items. Error: {str(bulk_item_error)}"
-                    }), 500
-
-            # Update invoice with has_pending_items flag if needed
-            if has_pending_items:
-                try:
-                    supabase.table("invoices").update({"has_pending_items": True}).eq("id", invoice.get("id")).execute()
-                except Exception:
-                    # Column might not exist, continue anyway
-                    pass
-
-            # Reconcile stock to expected post-sale value to avoid double updates.
+            # 1. Atomic Stock Check & Decrement FIRST (prevents overselling / zero-stock bills)
             if stock_table and decrement_by_stock_id:
+                allowed_stock_tables = {
+                    "school_stocks", "stocks", "stock", "school_stock",
+                    "school_stock_items", "uniform_stocks", "school_uniform_stocks",
+                    "samata_school_unifrom_cost", "samata_schools_unifrom_cost",
+                    "samata_school_uniform_cost", "samata_schools_uniform_cost",
+                }
+                safe_table = stock_table if stock_table in allowed_stock_tables else "school_stocks"
+                for stock_id, qty in decrement_by_stock_id.items():
+                    cursor.execute(
+                        f"UPDATE {safe_table} SET stock = stock - %s WHERE id = %s AND stock >= %s RETURNING id, item, size, stock;",
+                        (int(qty), str(stock_id), int(qty)),
+                    )
+                    updated_stock = cursor.fetchone()
+                    if not updated_stock:
+                        cursor.execute(f"SELECT item, size, stock FROM {safe_table} WHERE id = %s;", (str(stock_id),))
+                        curr = cursor.fetchone() or {}
+                        avail = int(curr.get("stock") or 0)
+                        it_label = curr.get("item") or "Item"
+                        sz_label = curr.get("size") or "-"
+                        conn.rollback()
+                        cursor.close()
+                        return jsonify({
+                            "message": f"Insufficient stock for {it_label} (Size: {sz_label}). Available: {avail}, Requested: {qty}",
+                            "code": "INSUFFICIENT_STOCK",
+                        }), 400
+
+            # 2. Insert Invoice
+            cols = list(invoice_payload.keys())
+            cols_str = ", ".join(cols)
+            vals_str = ", ".join(["%s"] * len(cols))
+            cursor.execute(f"INSERT INTO invoices ({cols_str}) VALUES ({vals_str}) RETURNING *;", tuple(invoice_payload[c] for c in cols))
+            invoice = dict(cursor.fetchone())
+            inv_id = invoice["id"]
+
+            # 3. Insert Invoice Items
+            if invoice_items_payload:
+                item_cols = list(invoice_items_payload[0].keys())
+                if "invoice_id" not in item_cols:
+                    item_cols.insert(0, "invoice_id")
+                
+                icols_str = ", ".join(item_cols)
+                ivals_str = ", ".join(["%s"] * len(item_cols))
+                
+                for item_dict in invoice_items_payload:
+                    item_dict["invoice_id"] = inv_id
+                    cursor.execute(f"INSERT INTO invoice_items ({icols_str}) VALUES ({ivals_str});", tuple(item_dict[c] for c in item_cols))
+
+            conn.commit()
+            cursor.close()
+
+        except Exception as tx_err:
+            if conn:
                 try:
-                    for stock_id, qty_to_reduce in decrement_by_stock_id.items():
-                        baseline_stock = int(baseline_stock_by_id.get(stock_id, 0))
-                        target_stock = max(0, baseline_stock - int(qty_to_reduce))
-
-                        current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).limit(1).execute()
-                        if not current_stock_resp.data:
-                            continue
-
-                        current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                        if current_stock != target_stock:
-                            _update_stock_value(stock_table, stock_id, target_stock)
-                except Exception as e:
-                    print(f"Stock decrement reconcile error: {str(e)}")
-                    traceback.print_exc()
+                    conn.rollback()
+                except Exception:
+                    pass
+            print(f"[INVOICE_TX] Atomic invoice transaction failed: {tx_err}")
+            traceback.print_exc()
+            return jsonify({"message": f"Server error creating invoice: {str(tx_err)}"}), 500
+        finally:
+            if conn:
+                release_connection(conn, pool)
 
         response_items = [{
             "dress": line["item_name"],
@@ -974,7 +1081,8 @@ def create_invoice():
         return jsonify({
             "message": "Invoice created successfully",
             "data": [invoice],
-            "invoice": {"items": response_items}
+            "invoice": {"items": response_items},
+            "warnings": duplicate_warnings,
         }), 201
 
     except Exception as e:
@@ -1017,7 +1125,74 @@ def get_invoice_draft(student_id):
 
     except Exception as e:
         print(f"Get invoice draft error: {str(e)}")
-        return jsonify({"items": []}), 200
+        return jsonify({"items": [], "message": f"Server error: {str(e)}"}), 500
+
+@invoices_bp.route("/invoices/school/<school_id>/analytics", methods=["GET"])
+def get_school_invoice_analytics(school_id):
+    """Fast SQL aggregation for dashboard KPIs, standard-wise breakdown, and top articles (scales to 100k+ bills)."""
+    conn, pool = None, None
+    try:
+        from supabase_client import get_connection, release_connection
+        import psycopg2.extras
+
+        students_table = _resolve_students_table() or "students"
+        conn, pool = get_connection()
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+        today_prefix = datetime.now().strftime("%Y-%m-%d")
+
+        cursor.execute(
+            """SELECT
+                   COUNT(*) AS total_bills,
+                   SUM(CASE WHEN LOWER(status) = 'paid' THEN 1 ELSE 0 END) AS paid_bills,
+                   COALESCE(SUM(CASE WHEN LOWER(status) = 'paid' THEN total ELSE 0 END), 0) AS overall_revenue,
+                   SUM(CASE WHEN LOWER(status) = 'paid' AND CAST(created_at AS TEXT) LIKE %s THEN 1 ELSE 0 END) AS today_paid_bills,
+                   COALESCE(SUM(CASE WHEN LOWER(status) = 'paid' AND CAST(created_at AS TEXT) LIKE %s THEN total ELSE 0 END), 0) AS today_revenue
+               FROM invoices WHERE school_id = %s;""",
+            (f"{today_prefix}%", f"{today_prefix}%", str(school_id)),
+        )
+        kpi = dict(cursor.fetchone() or {})
+
+        cursor.execute(
+            f"""SELECT COALESCE(NULLIF(TRIM(s.std), ''), 'Other') AS std,
+                       COUNT(i.id) AS bills,
+                       COALESCE(SUM(CASE WHEN LOWER(i.status) = 'paid' THEN i.total ELSE 0 END), 0) AS revenue
+                FROM invoices i
+                LEFT JOIN {students_table} s ON s.id = i.student_id
+                WHERE i.school_id = %s
+                GROUP BY COALESCE(NULLIF(TRIM(s.std), ''), 'Other');""",
+            (str(school_id),),
+        )
+        by_std = [dict(r) for r in (cursor.fetchall() or [])]
+
+        cursor.execute(
+            """SELECT ii.item_name AS name,
+                      SUM(ii.quantity) AS qty,
+                      COALESCE(SUM(ii.quantity * ii.unit_price), 0) AS revenue
+               FROM invoice_items ii
+               JOIN invoices i ON i.id = ii.invoice_id
+               WHERE i.school_id = %s AND LOWER(i.status) = 'paid'
+               GROUP BY ii.item_name
+               ORDER BY qty DESC
+               LIMIT 10;""",
+            (str(school_id),),
+        )
+        top_articles = [dict(r) for r in (cursor.fetchall() or [])]
+        cursor.close()
+
+        return jsonify({
+            "success": True,
+            "kpi": kpi,
+            "by_standard": by_std,
+            "top_articles": top_articles,
+        }), 200
+    except Exception as e:
+        print(f"Analytics error: {e}")
+        return jsonify({"success": False, "message": f"Server error: {str(e)}"}), 500
+    finally:
+        if conn:
+            release_connection(conn, pool)
+
 
 @invoices_bp.route("/invoices/<invoice_id>", methods=["GET"])
 def get_invoice(invoice_id):
@@ -1161,7 +1336,8 @@ def update_invoice(invoice_id):
 
 @invoices_bp.route("/invoices/<invoice_id>", methods=["DELETE"])
 def delete_invoice(invoice_id):
-    """Delete an invoice and restore stock quantities for all its items."""
+    """Delete an invoice and atomically restore stock quantities for all its items."""
+    conn, pool = None, None
     try:
         invoice_resp = supabase.table("invoices").select("*").eq("id", invoice_id).limit(1).execute()
         if not invoice_resp.data:
@@ -1182,23 +1358,24 @@ def delete_invoice(invoice_id):
                 student = student_resp.data[0]
 
         stock_table = _resolve_stock_table()
-        baseline_stock_by_id = {}
         increment_by_stock_id = {}
 
         if stock_table and school_id and invoice_items:
-            try:
-                stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-                baseline_stock_by_id = {
-                    row.get("id"): int(row.get("stock") or 0)
-                    for row in stock_rows
-                    if row.get("id") is not None
-                }
+            stock_rows = _load_stock_rows_for_school(stock_table, school_id)
+            for line in invoice_items:
+                qty_to_return = int(line.get("quantity") or 0)
+                if qty_to_return <= 0:
+                    continue
 
-                for line in invoice_items:
-                    qty_to_return = int(line.get("quantity") or 0)
-                    if qty_to_return <= 0:
-                        continue
-
+                matched_stock_id = _find_best_stock_row_id(
+                    stock_rows=stock_rows,
+                    item_name=line.get("item_name"),
+                    student_std=student.get("std"),
+                    student_gender=student.get("gender"),
+                    item_size=line.get("size"),
+                    school_id=school_id,
+                )
+                if not matched_stock_id:
                     matched_stock_id = _find_stock_row_id_by_item_and_size(
                         stock_rows=stock_rows,
                         item_name=line.get("item_name"),
@@ -1206,33 +1383,34 @@ def delete_invoice(invoice_id):
                         school_id=school_id,
                     )
 
-                    if matched_stock_id:
-                        increment_by_stock_id[matched_stock_id] = increment_by_stock_id.get(matched_stock_id, 0) + qty_to_return
-            except Exception as e:
-                print(f"Stock pre-match on invoice delete failed: {str(e)}")
-                traceback.print_exc()
+                if matched_stock_id:
+                    increment_by_stock_id[matched_stock_id] = increment_by_stock_id.get(matched_stock_id, 0) + qty_to_return
 
-        if invoice_items:
-            supabase.table("invoice_items").delete().eq("invoice_id", invoice_id).execute()
+        from supabase_client import get_connection, release_connection
+        import psycopg2.extras
 
-        supabase.table("invoices").delete().eq("id", invoice_id).execute()
+        conn, pool = get_connection()
+        conn.autocommit = False
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        if stock_table and increment_by_stock_id:
-            try:
-                for stock_id, qty_to_add in increment_by_stock_id.items():
-                    baseline_stock = int(baseline_stock_by_id.get(stock_id, 0))
-                    target_stock = baseline_stock + int(qty_to_add)
+        # Delete invoice items and invoice atomically; only restore stock if invoice was actually deleted
+        cursor.execute("DELETE FROM invoice_items WHERE invoice_id = %s;", (str(invoice_id),))
+        cursor.execute("DELETE FROM invoices WHERE id = %s RETURNING id;", (str(invoice_id),))
+        deleted_inv = cursor.fetchone()
 
-                    current_stock_resp = supabase.table(stock_table).select("stock").eq("id", stock_id).limit(1).execute()
-                    if not current_stock_resp.data:
-                        continue
+        if deleted_inv and stock_table and increment_by_stock_id:
+            allowed_stock_tables = {
+                "school_stocks", "stocks", "stock", "school_stock",
+                "school_stock_items", "uniform_stocks", "school_uniform_stocks",
+                "samata_school_unifrom_cost", "samata_schools_unifrom_cost",
+                "samata_school_uniform_cost", "samata_schools_uniform_cost",
+            }
+            safe_table = stock_table if stock_table in allowed_stock_tables else "school_stocks"
+            for stock_id, qty_to_add in increment_by_stock_id.items():
+                cursor.execute(f"UPDATE {safe_table} SET stock = stock + %s WHERE id = %s;", (int(qty_to_add), str(stock_id)))
 
-                    current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                    if current_stock != target_stock:
-                        _update_stock_value(stock_table, stock_id, target_stock)
-            except Exception as e:
-                print(f"Stock reconcile on invoice delete failed: {str(e)}")
-                traceback.print_exc()
+        conn.commit()
+        cursor.close()
 
         return jsonify({
             "message": "Invoice deleted successfully and stock restored",
@@ -1241,31 +1419,39 @@ def delete_invoice(invoice_id):
         }), 200
 
     except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         print(f"Delete invoice error: {str(e)}")
         traceback.print_exc()
         return jsonify({"message": f"Server error: {str(e)}"}), 500
+    finally:
+        if conn:
+            release_connection(conn, pool)
 
 @invoices_bp.route("/invoices/<invoice_id>/return-item/<item_id>", methods=["POST"])
 def return_item(invoice_id, item_id):
-    """Return a specific item from an invoice and update stock"""
+    """Return a specific item from an invoice and atomically restore stock"""
+    conn, pool = None, None
     try:
-        # 1. Find the invoice item
         item_resp = supabase.table("invoice_items").select("*").eq("id", item_id).limit(1).execute()
         if not item_resp.data:
             return jsonify({"message": "Invoice item not found"}), 404
-        
+
         item = item_resp.data[0]
-        quantity_to_return = int(item.get("quantity") or 0)
-        
-        # 2. Get invoice and student details for stock matching
+        if str(item.get("invoice_id") or "") != str(invoice_id):
+            return jsonify({"message": "Invoice item does not belong to this invoice"}), 400
+
         invoice_resp = supabase.table("invoices").select("*").eq("id", invoice_id).limit(1).execute()
         if not invoice_resp.data:
             return jsonify({"message": "Invoice not found"}), 404
-        
+
         invoice = invoice_resp.data[0]
         student_id = invoice.get("student_id")
         school_id = invoice.get("school_id")
-        
+
         students_table = _resolve_students_table()
         student = {}
         if student_id and students_table:
@@ -1273,14 +1459,19 @@ def return_item(invoice_id, item_id):
             if student_resp.data:
                 student = student_resp.data[0]
 
-        # 3. Find stock row and capture baseline; reconciliation happens after delete.
         stock_table = _resolve_stock_table()
         matched_stock_id = None
-        matched_stock_before = None
         if stock_table and school_id:
-            try:
-                stock_rows = supabase.table(stock_table).select("*").eq("school_id", school_id).execute().data or []
-
+            stock_rows = _load_stock_rows_for_school(stock_table, school_id)
+            matched_stock_id = _find_best_stock_row_id(
+                stock_rows=stock_rows,
+                item_name=item.get("item_name"),
+                student_std=student.get("std"),
+                student_gender=student.get("gender"),
+                item_size=item.get("size"),
+                school_id=school_id,
+            )
+            if not matched_stock_id:
                 matched_stock_id = _find_stock_row_id_by_item_and_size(
                     stock_rows=stock_rows,
                     item_name=item.get("item_name"),
@@ -1288,63 +1479,77 @@ def return_item(invoice_id, item_id):
                     school_id=school_id,
                 )
 
-                if matched_stock_id:
-                    current_stock_resp = supabase.table(stock_table).select("stock").eq("id", matched_stock_id).limit(1).execute()
-                    if current_stock_resp.data:
-                        matched_stock_before = int(current_stock_resp.data[0].get("stock") or 0)
-            except Exception as e:
-                print(f"Stock match error: {str(e)}")
-                traceback.print_exc()
+        from supabase_client import get_connection, release_connection
+        import psycopg2.extras
 
-        # 4. Delete the invoice item
-        supabase.table("invoice_items").delete().eq("id", item_id).execute()
+        conn, pool = get_connection()
+        conn.autocommit = False
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        # Reconcile increment so delete triggers and app logic never double-increment.
-        if stock_table and matched_stock_id and matched_stock_before is not None:
-            try:
-                target_stock = int(matched_stock_before) + int(quantity_to_return)
-                current_stock_resp = supabase.table(stock_table).select("stock").eq("id", matched_stock_id).limit(1).execute()
-                if current_stock_resp.data:
-                    current_stock = int(current_stock_resp.data[0].get("stock") or 0)
-                    # Force stock to expected post-return value to avoid drift/double updates.
-                    if current_stock != target_stock:
-                        _update_stock_value(stock_table, matched_stock_id, target_stock)
-            except Exception as e:
-                print(f"Stock increment reconcile error: {str(e)}")
-                traceback.print_exc()
-        
-        # 5. Recalculate invoice total
-        remaining_items_resp = supabase.table("invoice_items").select("*").eq("invoice_id", invoice_id).execute()
-        remaining_items = remaining_items_resp.data or []
-        
+        # Delete atomically with RETURNING so concurrent duplicate returns cannot double-credit stock
+        cursor.execute("DELETE FROM invoice_items WHERE id = %s AND invoice_id = %s RETURNING *;", (str(item_id), str(invoice_id)))
+        deleted_row = cursor.fetchone()
+        if not deleted_row:
+            conn.rollback()
+            cursor.close()
+            return jsonify({"message": "Invoice item not found or already returned"}), 404
+
+        quantity_to_return = int(deleted_row.get("quantity") or 0)
+        if stock_table and matched_stock_id and quantity_to_return > 0:
+            allowed_stock_tables = {
+                "school_stocks", "stocks", "stock", "school_stock",
+                "school_stock_items", "uniform_stocks", "school_uniform_stocks",
+                "samata_school_unifrom_cost", "samata_schools_unifrom_cost",
+                "samata_school_uniform_cost", "samata_schools_uniform_cost",
+            }
+            safe_table = stock_table if stock_table in allowed_stock_tables else "school_stocks"
+            cursor.execute(f"UPDATE {safe_table} SET stock = stock + %s WHERE id = %s;", (quantity_to_return, str(matched_stock_id)))
+
+        # Recalculate remaining items and update/delete invoice atomically
+        cursor.execute("SELECT * FROM invoice_items WHERE invoice_id = %s;", (str(invoice_id),))
+        remaining_items = cursor.fetchall() or []
+
         if not remaining_items:
-            # If no items left, delete the invoice
-            supabase.table("invoices").delete().eq("id", invoice_id).execute()
+            cursor.execute("DELETE FROM invoices WHERE id = %s;", (str(invoice_id),))
+            conn.commit()
+            cursor.close()
             return jsonify({
                 "message": "Item returned and invoice deleted successfully (no items remaining)",
-                "deleted": True
+                "deleted": True,
+                "stock_restored": bool(matched_stock_id),
             }), 200
-        
-        new_subtotal = sum(float(it.get("unit_price") or 0) * int(it.get("quantity") or 0) for it in remaining_items)
+
+        new_subtotal = round(sum(float(it.get("unit_price") or 0) * int(it.get("quantity") or 0) for it in remaining_items), 2)
         tax_percent = float(invoice.get("tax_percent") or 0)
         new_tax_amount = round(new_subtotal * (tax_percent / 100), 2)
         new_total = round(new_subtotal + new_tax_amount, 2)
-        
-        supabase.table("invoices").update({
-            "subtotal": new_subtotal,
-            "tax_amount": new_tax_amount,
-            "total": new_total
-        }).eq("id", invoice_id).execute()
-        
+        has_pending = any(bool(it.get("is_pending", False) or (int(it.get("quantity_pending") or 0) > 0)) for it in remaining_items)
+
+        cursor.execute(
+            "UPDATE invoices SET subtotal = %s, tax_amount = %s, total = %s, has_pending_items = %s WHERE id = %s;",
+            (new_subtotal, new_tax_amount, new_total, has_pending, str(invoice_id)),
+        )
+        conn.commit()
+        cursor.close()
+
         return jsonify({
             "message": "Item returned and invoice updated successfully",
-            "deleted": False
+            "deleted": False,
+            "stock_restored": bool(matched_stock_id),
         }), 200
 
     except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         print(f"Return item error: {str(e)}")
         traceback.print_exc()
         return jsonify({"message": f"Server error: {str(e)}"}), 500
+    finally:
+        if conn:
+            release_connection(conn, pool)
 
 
 @invoices_bp.route("/invoices/<invoice_id>/mark-item-ready", methods=["POST"])

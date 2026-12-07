@@ -1,0 +1,11 @@
+student_name,house,pant,t_shirt,mobile_no,parent_name,shirt,skirt,std,gender,sr_no,school_id
+Aarav Patel,Red,30,S,9876543210,Ramesh Patel,30,,5th,Boy,1,96e38572-b8b6-4d88-974a-96b461907aee
+Ananya Sharma,Blue,,S,9876543211,Suresh Sharma,30,30,5th,Girl,2,96e38572-b8b6-4d88-974a-96b461907aee
+Vihaan Joshi,Green,32,M,9876543212,Vikram Joshi,32,,6th,Boy,3,96e38572-b8b6-4d88-974a-96b461907aee
+Diya Deshmukh,Yellow,,M,9876543213,Rajesh Deshmukh,32,32,6th,Girl,4,96e38572-b8b6-4d88-974a-96b461907aee
+Kabir Kulkarni,Red,34,M,9876543214,Nitin Kulkarni,34,,7th,Boy,5,96e38572-b8b6-4d88-974a-96b461907aee
+Anvi Shinde,Blue,,M,9876543215,Anand Shinde,34,34,7th,Girl,6,96e38572-b8b6-4d88-974a-96b461907aee
+Reyansh Jadhav,Green,34,L,9876543216,Sunil Jadhav,34,,8th,Boy,7,96e38572-b8b6-4d88-974a-96b461907aee
+Myra Pawar,Yellow,,L,9876543217,Prakash Pawar,34,34,8th,Girl,8,96e38572-b8b6-4d88-974a-96b461907aee
+Ishaan More,Red,34,L,9876543218,Vijay More,34,,9th,Boy,9,96e38572-b8b6-4d88-974a-96b461907aee
+Saisha Kadam,Blue,,L,9876543219,Santosh Kadam,34,34,9th,Girl,10,96e38572-b8b6-4d88-974a-96b461907aee

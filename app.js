@@ -28,12 +28,20 @@ const API_BASE = getAPIBase();
 console.log('app.js: Initialized with API_BASE:', API_BASE);
 console.log('app.js: XLSX library available:', typeof XLSX !== 'undefined');
 
-// Interceptor to automatically add user security headers to all API calls
+// Interceptor to automatically add JWT authorization & security headers to all API calls
 (function() {
     const originalFetch = window.fetch;
     window.fetch = function(url, options = {}) {
+        options.headers = options.headers || {};
+        const token = localStorage.getItem('sut_token') || (state && state.user && state.user.token);
+        if (token) {
+            if (options.headers instanceof Headers) {
+                options.headers.set('Authorization', 'Bearer ' + token);
+            } else {
+                options.headers['Authorization'] = 'Bearer ' + token;
+            }
+        }
         if (state && state.user) {
-            options.headers = options.headers || {};
             if (options.headers instanceof Headers) {
                 options.headers.set('X-User-Role', state.user.role || '');
                 options.headers.set('X-User-School-Id', state.user.school_id || '');
@@ -53,7 +61,16 @@ const STORAGE_SCHOOL_KEY = 'sut_school_id';
 const STORAGE_ACTIVE_TAB_KEY = 'sut_active_tab';
 const STORAGE_ACTIVE_BILLING_STUDENT_KEY = 'sut_active_billing_student_id';
 const STORAGE_INVOICE_ITEMS_CACHE_KEY = 'sut_invoice_items_cache';
-const FETCH_CACHE_TTL_MS = 10000;
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+const FETCH_CACHE_TTL_MS = 2000;
 
 const state = {
     user: null,
@@ -80,18 +97,24 @@ const state = {
     lastInvoicesFetchedAt: 0,
     studentsCurrentPage: 1,
     invoicesCurrentPage: 1,
+    invoicesTotalPages: 1,
+    invoicesTotalCount: 0,
     pendingItems: new Set(),
     draftBillsCurrentPage: 1,
     invoiceStatusFilter: 'all',
+    invoiceDateFilter: '',
+    returnedInvoiceIds: new Set(JSON.parse(localStorage.getItem('sut_returned_invoices') || '[]')),
     parentsCurrentPage: 1,
+    stocksCurrentPage: 1,
 };
 
 let isInvoiceSubmitting = false;
 let pendingStudentFocusId = null;
-const STUDENTS_PER_PAGE = 10;
-const INVOICES_PER_PAGE = 10;
-const PARENTS_PER_PAGE = 10;
-const DRAFT_BILLS_PER_PAGE = 10;
+const STUDENTS_PER_PAGE = 12;
+const INVOICES_PER_PAGE = 12;
+const PARENTS_PER_PAGE = 12;
+const STOCKS_PER_PAGE = 12;
+const DRAFT_BILLS_PER_PAGE = 12;
 
 const ITEM_ICON_BY_DB_FIELD = {
     shirt: 'img/shirt.png',
@@ -547,21 +570,29 @@ function applyViewerAccess() {
         if (deleteStockBtn) deleteStockBtn.classList.remove('hidden');
     }
 
-    // Hide restricted dashboard cards
+    // Hide restricted dashboard cards & floating sidebar items
     const parentsCard = document.querySelector('.action-card[onclick*="switchNav(\'parents\')"]');
     const studentsListCard = document.querySelector('.action-card[onclick*="switchNav(\'students-list\')"]');
     const studentsUploadCard = document.querySelector('.action-card[onclick*="switchNav(\'students-upload\')"]');
     const shoesCard = document.getElementById('card-shoes');
+    const navParents = document.getElementById('nav-parents');
+    const navStudents = document.getElementById('nav-students');
+    const navShoes = document.getElementById('nav-shoes');
 
     if (isViewer) {
         if (parentsCard) parentsCard.classList.add('hidden');
         if (studentsListCard) studentsListCard.classList.add('hidden');
         if (studentsUploadCard) studentsUploadCard.classList.add('hidden');
         if (shoesCard) shoesCard.classList.add('hidden');
+        if (navParents) navParents.classList.add('hidden');
+        if (navStudents) navStudents.classList.add('hidden');
+        if (navShoes) navShoes.classList.add('hidden');
     } else {
         if (parentsCard) parentsCard.classList.remove('hidden');
         if (studentsListCard) studentsListCard.classList.remove('hidden');
         if (studentsUploadCard) studentsUploadCard.classList.remove('hidden');
+        if (navParents) navParents.classList.remove('hidden');
+        if (navStudents) navStudents.classList.remove('hidden');
     }
 }
 
@@ -728,7 +759,12 @@ function restoreSessionIfAvailable() {
                 applyViewerAccess();
             } else {
                 // Show all sections/actions for both admin and worker.
-                document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+                // Keep shoe stock strictly hidden unless authorized for the active school
+                document.querySelectorAll('.admin-only').forEach(el => {
+                    if (el.id !== 'card-shoes' && el.id !== 'nav-shoes') {
+                        el.classList.remove('hidden');
+                    }
+                });
                 updateShoesSectionVisibility();
                 
                 // Reset viewer constraints for normal users
@@ -740,21 +776,21 @@ function restoreSessionIfAvailable() {
                 if (stocksUploadPanel) stocksUploadPanel.classList.remove('hidden');
                 if (deleteStockBtn) deleteStockBtn.classList.remove('hidden');
                 
-                const parentsCard = document.querySelector('.action-card[onclick*="switchNav(\'parents\')"]');
-                const studentsListCard = document.querySelector('.action-card[onclick*="switchNav(\'students-list\')"]');
-                const studentsUploadCard = document.querySelector('.action-card[onclick*="switchNav(\'students-upload\')"]');
-                if (parentsCard) parentsCard.classList.remove('hidden');
-                if (studentsListCard) studentsListCard.classList.remove('hidden');
-                if (studentsUploadCard) studentsUploadCard.classList.remove('hidden');
+                const navParents = document.getElementById('nav-parents');
+                const navStudents = document.getElementById('nav-students');
+                if (navParents) navParents.classList.remove('hidden');
+                if (navStudents) navStudents.classList.remove('hidden');
+                updateShoesSectionVisibility();
             }
 
             showView('app-shell');
             loadUniformCatalog().finally(() => {
                 Promise.all([fetchStudents({ force: true }), fetchInvoices({ force: true })])
                     .finally(() => {
+                        loadStocks();
                         const allowedTabs = user.role === 'viewer'
-                            ? new Set(['dashboard', 'billing', 'billing-pos', 'invoices', 'stocks'])
-                            : new Set(['dashboard', 'students-list', 'students-upload', 'parents', 'billing', 'billing-pos', 'invoices', 'draft-bills', 'stocks']);
+                            ? new Set(['dashboard', 'billing', 'billing-pos', 'stocks'])
+                            : new Set(['dashboard', 'students-list', 'parents', 'billing', 'billing-pos', 'stocks', 'shoes']);
                         const resolvedTab = allowedTabs.has(activeTab) ? activeTab : 'dashboard';
 
                         if (resolvedTab === 'billing-pos') {
@@ -907,7 +943,7 @@ function getBillingUnitPrice(itemId) {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function resolveCatalogUnitPrice(item, standardToken, genderToken) {
+function resolveCatalogUnitPrice(item, standardToken, genderToken, selectedSize = '') {
     if (!item) return 0;
 
     const pickPrice = (entry) => {
@@ -926,29 +962,34 @@ function resolveCatalogUnitPrice(item, standardToken, genderToken) {
         return 0;
     };
 
+    const pickFromSizeMap = (mapObj) => {
+        if (!mapObj || typeof mapObj !== 'object') return 0;
+        const sizeNorm = String(selectedSize || '').trim().toLowerCase();
+        if (sizeNorm) {
+            const exactKey = Object.keys(mapObj).find(k => k.trim().toLowerCase() === sizeNorm);
+            if (exactKey) {
+                const p = pickPrice(mapObj[exactKey]);
+                if (p > 0) return p;
+            }
+        }
+        for (const sizeKey of Object.keys(mapObj)) {
+            const p = pickPrice(mapObj[sizeKey]);
+            if (p > 0) return p;
+        }
+        return 0;
+    };
+
     const stdKey = String(standardToken || '').trim().toLowerCase();
     let stdMap = null;
     if (stdKey && item.standardPriceMap && typeof item.standardPriceMap === 'object') {
         const matchedKey = Object.keys(item.standardPriceMap).find(k => k.toLowerCase() === stdKey);
-        if (matchedKey) {
-            stdMap = item.standardPriceMap[matchedKey];
-        }
+        if (matchedKey) stdMap = item.standardPriceMap[matchedKey];
     }
-    if (stdMap && typeof stdMap === 'object') {
-        const standardRowKeys = Object.keys(stdMap);
-        for (const sizeKey of standardRowKeys) {
-            const price = pickPrice(stdMap[sizeKey]);
-            if (price > 0) return price;
-        }
-    }
+    const stdPrice = pickFromSizeMap(stdMap);
+    if (stdPrice > 0) return stdPrice;
 
-    const priceMap = item.priceMap && typeof item.priceMap === 'object' ? item.priceMap : null;
-    if (priceMap) {
-        for (const sizeKey of Object.keys(priceMap)) {
-            const price = pickPrice(priceMap[sizeKey]);
-            if (price > 0) return price;
-        }
-    }
+    const mapPrice = pickFromSizeMap(item.priceMap);
+    if (mapPrice > 0) return mapPrice;
 
     return Number.isFinite(item.defaultPrice) ? item.defaultPrice : 0;
 }
@@ -962,7 +1003,7 @@ function getBillingStudentUnitPrice(item, size) {
         ? 'boys'
         : ((genderRaw === 'female' || genderRaw === 'girl' || genderRaw === 'girls') ? 'girls' : '');
 
-    return resolveCatalogUnitPrice(item, stdToken, genderToken);
+    return resolveCatalogUnitPrice(item, stdToken, genderToken, size);
 }
 
 // REMOVED: buildInvoiceQuantitiesPayload - no longer needed (database-only approach)
@@ -1002,37 +1043,6 @@ function fetchSchools() {
                         ? data.schools
                         : [];
             
-            // If no schools from API, use mock data for testing/demo
-            if (rows.length === 0) {
-                console.warn('No schools from API, using mock data for demo');
-                rows.push(
-                    {
-                        id: 'demo-school-1',
-                        school_name: 'Shree Saraswati School',
-                        address: 'Mumbai, India',
-                        contact_person: 'Mr. Patel',
-                        contact_person_number: '9876543210',
-                        academic_year: '2024-2025'
-                    },
-                    {
-                        id: 'demo-school-2',
-                        school_name: 'St. Mary\'s High School',
-                        address: 'Delhi, India',
-                        contact_person: 'Ms. Sharma',
-                        contact_person_number: '9876543211',
-                        academic_year: '2024-2025'
-                    },
-                    {
-                        id: 'demo-school-3',
-                        school_name: 'Riverside International School',
-                        address: 'Bangalore, India',
-                        contact_person: 'Mr. Desai',
-                        contact_person_number: '9876543212',
-                        academic_year: '2024-2025'
-                    }
-                );
-            }
-            
             state.schools = rows
                 .map((row, idx) => {
                     const id = row?.id ? String(row.id) : '';
@@ -1054,36 +1064,9 @@ function fetchSchools() {
         })
         .catch(err => {
             console.error('fetchSchools error', err);
-            // Use mock data as fallback on API error
-            console.warn('API error, using mock data for demo');
-            state.schools = [
-                {
-                    id: 'demo-school-1',
-                    name: 'Shree Saraswati School',
-                    address: 'Mumbai, India',
-                    contact_person: 'Mr. Patel',
-                    contact_person_number: '9876543210',
-                    academic_year: '2024-2025'
-                },
-                {
-                    id: 'demo-school-2',
-                    name: 'St. Mary\'s High School',
-                    address: 'Delhi, India',
-                    contact_person: 'Ms. Sharma',
-                    contact_person_number: '9876543211',
-                    academic_year: '2024-2025'
-                },
-                {
-                    id: 'demo-school-3',
-                    name: 'Riverside International School',
-                    address: 'Bangalore, India',
-                    contact_person: 'Mr. Desai',
-                    contact_person_number: '9876543212',
-                    academic_year: '2024-2025'
-                }
-            ];
+            state.schools = [];
             populateSchoolDropdown();
-            showToast('Using demo schools (database unavailable)', 'info');
+            showToast('Failed to load schools from server.', 'error');
         });
 }
 
@@ -1139,6 +1122,7 @@ function fetchStudents(options = {}) {
                 parent: student.parent_name || '',
                 gender: student.gender || '',
                 house: student.house || '',
+                address: student.address || '',
                 school_id: student.school_id,
                 uniform_data: student,
             }));
@@ -1146,6 +1130,8 @@ function fetchStudents(options = {}) {
 
             renderStudentsTable(document.getElementById('search-student')?.value || '');
             renderParentsTable();
+            renderDashboardOverview();
+            fetchDashboardAnalytics();
         })
         .catch(err => {
             console.error('fetchStudents error', err);
@@ -1153,42 +1139,66 @@ function fetchStudents(options = {}) {
         });
 }
 
+function fetchDashboardAnalytics() {
+    if (!state.activeSchool?.id) return Promise.resolve();
+    return fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}/analytics`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+            if (data?.success) {
+                state.analytics = data;
+                renderDashboardOverview();
+            }
+        })
+        .catch(() => {});
+}
+
 function fetchInvoices(options = {}) {
     const force = Boolean(options.force);
+    const targetPage = options.page ? Math.max(1, Number(options.page)) : (state.invoicesCurrentPage || 1);
     if (!state.activeSchool?.id) {
         state.invoices = [];
         state.invoicesCurrentPage = 1;
+        state.invoicesTotalPages = 1;
+        state.invoicesTotalCount = 0;
         state.draftBillsCurrentPage = 1;
         renderInvoicesTable();
         return Promise.resolve();
     }
 
-    if (!force && state.invoices.length && (Date.now() - state.lastInvoicesFetchedAt) < FETCH_CACHE_TTL_MS) {
+    if (!force && !options.page && state.invoices.length && (Date.now() - state.lastInvoicesFetchedAt) < FETCH_CACHE_TTL_MS) {
         renderInvoicesTable();
         renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
         return Promise.resolve();
     }
 
-        return fetch(`${API_BASE}/invoices/school/${state.activeSchool.id}?status=all`)
-        .then(res => res.json())
+    const statusParam = encodeURIComponent(state.invoiceStatusFilter || 'all');
+    const searchParam = encodeURIComponent(String(document.getElementById('search-billing-student')?.value || '').trim());
+    const dateParam = encodeURIComponent(String(state.invoiceDateFilter || '').trim());
+    const url = `${API_BASE}/invoices/school/${state.activeSchool.id}?page=${targetPage}&limit=${INVOICES_PER_PAGE}&status=${statusParam}&search=${searchParam}&date_to=${dateParam}`;
+
+    return fetch(url)
+        .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        })
         .then(data => {
-                state.invoices = Array.isArray(data?.data) ? data.data.map(inv => ({
-                    ...inv,
-                    items: Array.isArray(inv?.items) ? inv.items : getCachedInvoiceItems(inv?.id),
-                })) : [];
-                console.log('[debug] fetchInvoices: loaded', state.invoices.length, 'invoices');
-                try { console.log('[debug] fetchInvoices sample ids:', state.invoices.slice(0,5).map(i=>({id:i.id,status:i.status,items: i.items?.length || 0}))); } catch(e){}
-            state.invoicesCurrentPage = 1;
+            state.invoices = Array.isArray(data?.data) ? data.data.map(inv => ({
+                ...inv,
+                items: Array.isArray(inv?.items) ? inv.items : getCachedInvoiceItems(inv?.id),
+            })) : [];
+            state.invoicesCurrentPage = Number(data?.page || targetPage) || 1;
+            state.invoicesTotalPages = Number(data?.total_pages || 1) || 1;
+            state.invoicesTotalCount = Number(data?.total ?? state.invoices.length) || 0;
             state.draftBillsCurrentPage = 1;
             state.lastInvoicesFetchedAt = Date.now();
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
+            renderDashboardOverview();
+            fetchDashboardAnalytics();
         })
         .catch(err => {
             console.error('fetchInvoices error', err);
-            state.invoices = [];
-            state.invoicesCurrentPage = 1;
-            state.draftBillsCurrentPage = 1;
+            showToast('Server/Database unavailable. Showing last loaded bills — please retry.', 'error');
             renderInvoicesTable();
             renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
         });
@@ -1209,8 +1219,20 @@ function fetchInvoices(options = {}) {
     }
 
 function switchNav(target, pushToHistory = true) {
+    // Consolidate legacy routes into Students (with inline Excel upload) and Billing (with Draft filter)
+    if (target === 'students-upload') {
+        switchNav('students-list', pushToHistory);
+        toggleStudentExcelUpload(true);
+        return;
+    }
+    if (target === 'draft-bills' || target === 'invoices') {
+        setInvoiceStatusFilter('draft');
+        switchNav('billing', pushToHistory);
+        return;
+    }
+
     if (state.user?.role === 'viewer') {
-        const allowedTabsForViewer = new Set(['dashboard', 'billing', 'billing-pos', 'invoices', 'stocks']);
+        const allowedTabsForViewer = new Set(['dashboard', 'billing', 'billing-pos', 'stocks']);
         if (!allowedTabsForViewer.has(target)) {
             showToast('Access Denied: You do not have access to this section', 'error');
             if (target !== 'dashboard') {
@@ -1238,15 +1260,14 @@ function switchNav(target, pushToHistory = true) {
         }, '', `#tab-${target}`);
     }
 
-    if (target === 'dashboard') updateShoesSectionVisibility();
+    if (target === 'dashboard') {
+        updateShoesSectionVisibility();
+        renderDashboardOverview();
+    }
     if (target === 'students-list') renderStudentsTable(document.getElementById('search-student')?.value || '');
     if (target === 'parents') {
         state.parentsCurrentPage = 1;
-        renderParentsTable();
-    }
-    if (target === 'invoices') fetchInvoices();
-    if (target === 'draft-bills') {
-        fetchInvoices().finally(() => renderDraftBillsWithPendingItems());
+        fetchStudents().finally(() => renderParentsTable());
     }
     if (target === 'stocks') loadStocks();
     if (target === 'shoes') {
@@ -1258,8 +1279,20 @@ function switchNav(target, pushToHistory = true) {
         switchShoesTab(state.activeShoesTab || 'students');
     }
     if (target === 'billing') {
+        const dateEl = document.getElementById('export-sale-date-input');
+        if (dateEl && !dateEl.value) {
+            const now = new Date();
+            dateEl.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        }
         Promise.all([fetchStudents(), fetchInvoices()])
-            .finally(() => renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || ''));
+            .finally(() => {
+                renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '');
+                if (state.invoiceStatusFilter === 'draft') {
+                    const draftSec = document.getElementById('billing-draft-pending-section');
+                    if (draftSec) draftSec.classList.remove('hidden');
+                    renderDraftBillsWithPendingItems();
+                }
+            });
     }
     if (target === 'billing-pos') {
         if (!state.activeBillingStudent) {
@@ -1271,18 +1304,316 @@ function switchNav(target, pushToHistory = true) {
     }
 }
 
+function toggleSidebar(forceCollapsed) {
+    const sb = document.getElementById('floating-sidebar');
+    if (!sb) return;
+    const next = typeof forceCollapsed === 'boolean' ? forceCollapsed : !sb.classList.contains('collapsed');
+    sb.classList.toggle('collapsed', next);
+    try {
+        localStorage.setItem('sut_sidebar_collapsed', next ? '1' : '0');
+    } catch (e) {}
+}
+
+function toggleStudentExcelUpload(forceState) {
+    const panel = document.getElementById('inline-student-upload-panel');
+    if (!panel) return;
+    if (typeof forceState === 'boolean') {
+        panel.classList.toggle('hidden', !forceState);
+    } else {
+        panel.classList.toggle('hidden');
+    }
+}
+
+function renderDashboardOverview() {
+    const kpiStocksEl = document.getElementById('kpi-total-stocks');
+    const kpiStocksSubEl = document.getElementById('kpi-total-stocks-sub');
+    const kpiStudentsEl = document.getElementById('kpi-total-students');
+    const kpiTodayRevEl = document.getElementById('kpi-today-revenue');
+    const kpiTodayBillsSubEl = document.getElementById('kpi-today-bills-sub');
+    const kpiOverallRevEl = document.getElementById('kpi-overall-revenue');
+    const kpiOverallBillsSubEl = document.getElementById('kpi-overall-bills-sub');
+    const chartEl = document.getElementById('dashboard-std-chart');
+    const chartTotalBadge = document.getElementById('dashboard-chart-total-bills');
+    const activityEl = document.getElementById('dashboard-recent-activities');
+
+    if (!kpiStocksEl || !kpiStudentsEl || !kpiTodayRevEl || !kpiOverallRevEl) return;
+
+    // 1. Real-time Stocks Sum
+    const stockRows = Array.isArray(state.stocks) ? state.stocks : [];
+    const totalStocks = stockRows.reduce((sum, row) => sum + (Number(row?.stock) || 0), 0);
+    kpiStocksEl.textContent = totalStocks.toLocaleString('en-IN');
+    if (kpiStocksSubEl) kpiStocksSubEl.textContent = `${stockRows.length} stock rows in inventory`;
+
+    // 2. Real-time Students Count
+    const students = Array.isArray(state.students) ? state.students : [];
+    kpiStudentsEl.textContent = students.length.toLocaleString('en-IN');
+
+    // 3. Real-time Today & Overall Revenue (uses fast SQL /analytics when available, else local invoices)
+    const invoices = Array.isArray(state.invoices) ? state.invoices : [];
+    const todayDateStr = new Date().toDateString();
+    let todayRevenue = 0;
+    let todayPaidCount = 0;
+    let overallRevenue = 0;
+    let overallPaidCount = 0;
+
+    const studentStdLookup = new Map();
+    students.forEach(st => {
+        if (st?.id) studentStdLookup.set(String(st.id), String(st.std || st.standard || '').trim());
+    });
+
+    const stdStats = new Map();
+    if (state.analytics?.kpi) {
+        todayRevenue = Number(state.analytics.kpi.today_revenue || 0) || 0;
+        todayPaidCount = Number(state.analytics.kpi.today_paid_bills || 0) || 0;
+        overallRevenue = Number(state.analytics.kpi.overall_revenue || 0) || 0;
+        overallPaidCount = Number(state.analytics.kpi.paid_bills || 0) || 0;
+        (state.analytics.by_standard || []).forEach(r => {
+            const stdRaw = String(r.std || 'Other').trim() || 'Other';
+            stdStats.set(stdRaw, {
+                std: stdRaw,
+                bills: Number(r.bills || 0) || 0,
+                revenue: Number(r.revenue || 0) || 0,
+            });
+        });
+    } else {
+        invoices.forEach(inv => {
+            const status = String(inv?.status || '').trim().toLowerCase();
+            const amount = Number(inv?.total ?? inv?.amount ?? 0) || 0;
+            const createdRaw = inv?.created_at || inv?.invoice_date || '';
+            const parsedDate = createdRaw ? new Date(createdRaw) : null;
+            const isInvToday = parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toDateString() === todayDateStr;
+
+            if (status === 'paid') {
+                overallRevenue += amount;
+                overallPaidCount += 1;
+                if (isInvToday) {
+                    todayRevenue += amount;
+                    todayPaidCount += 1;
+                }
+            }
+
+            const stdRaw = String(inv?.student_std || inv?.std || studentStdLookup.get(String(inv?.student_id || '')) || 'Other').trim() || 'Other';
+            if (!stdStats.has(stdRaw)) {
+                stdStats.set(stdRaw, { std: stdRaw, bills: 0, revenue: 0 });
+            }
+            const entry = stdStats.get(stdRaw);
+            entry.bills += 1;
+            if (status === 'paid') entry.revenue += amount;
+        });
+    }
+
+    kpiTodayRevEl.textContent = `₹${todayRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (kpiTodayBillsSubEl) kpiTodayBillsSubEl.textContent = `${todayPaidCount} paid bill${todayPaidCount === 1 ? '' : 's'} today`;
+
+    kpiOverallRevEl.textContent = `₹${overallRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (kpiOverallBillsSubEl) kpiOverallBillsSubEl.textContent = `${overallPaidCount} paid bill${overallPaidCount === 1 ? '' : 's'} total`;
+
+    // 4. Standard-wise Bills Donut Chart + Bar Chart
+    const pieEl = document.getElementById('dashboard-std-pie');
+    if (chartTotalBadge) chartTotalBadge.textContent = `${invoices.length} Bill${invoices.length === 1 ? '' : 's'}`;
+    if (chartEl) {
+        if (!stdStats.size) {
+            if (pieEl) pieEl.innerHTML = '';
+            chartEl.innerHTML = `
+                <div class="dashboard-empty-state">
+                    <i class="ph ph-file-text"></i>
+                    <p class="text-sm">No bills generated yet for this school.</p>
+                </div>
+            `;
+        } else {
+            const rankStd = (s) => {
+                const lower = s.toLowerCase();
+                if (lower === 'nursery') return [0, 0, lower];
+                if (lower === 'lkg') return [0, 1, lower];
+                if (lower === 'ukg') return [0, 2, lower];
+                const num = parseInt(lower.replace(/\D/g, ''), 10);
+                if (!Number.isNaN(num)) return [1, num, lower];
+                return [2, 0, lower];
+            };
+            const sorted = Array.from(stdStats.values()).sort((a, b) => {
+                const ra = rankStd(a.std);
+                const rb = rankStd(b.std);
+                if (ra[0] !== rb[0]) return ra[0] - rb[0];
+                if (ra[1] !== rb[1]) return ra[1] - rb[1];
+                return ra[2].localeCompare(rb[2]);
+            });
+            const palette = ['#0EA5E9', '#10B981', '#6366F1', '#F59E0B', '#EC4899', '#14B8A6', '#8B5CF6', '#F97316'];
+            const totalBillCount = sorted.reduce((acc, x) => acc + x.bills, 0) || 1;
+            const maxBills = Math.max(...sorted.map(x => x.bills), 1);
+
+            if (pieEl) {
+                const radius = 58;
+                const circumference = 2 * Math.PI * radius;
+                let cumulativeOffset = 0;
+                const slices = sorted.map((row, i) => {
+                    const pct = row.bills / totalBillCount;
+                    const dash = pct * circumference;
+                    const color = palette[i % palette.length];
+                    const el = `<circle cx="80" cy="80" r="${radius}" fill="transparent" stroke="${color}" stroke-width="24" stroke-dasharray="${dash} ${circumference}" stroke-dashoffset="-${cumulativeOffset}"></circle>`;
+                    cumulativeOffset += dash;
+                    return el;
+                }).join('');
+                pieEl.innerHTML = `
+                    <svg width="160" height="160" viewBox="0 0 160 160" style="transform: rotate(-90deg);">
+                        <circle cx="80" cy="80" r="${radius}" fill="transparent" stroke="#E2E8F0" stroke-width="24"></circle>
+                        ${slices}
+                    </svg>
+                    <div class="text-xs text-muted" style="font-weight: 600;">${invoices.length} Total Bills</div>
+                `;
+            }
+
+            chartEl.innerHTML = sorted.map((row, i) => {
+                const pct = Math.round((row.bills / maxBills) * 100);
+                const revStr = `₹${row.revenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+                const color = palette[i % palette.length];
+                return `
+                    <div class="std-bar-row">
+                        <span class="std-bar-label"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};margin-right:6px;"></span>Std ${escapeHtml(row.std)}</span>
+                        <div class="std-bar-track">
+                            <div class="std-bar-fill" style="width: ${pct}%; background: ${color};"></div>
+                        </div>
+                        <span class="std-bar-metric">${row.bills} (${revStr})</span>
+                    </div>
+                `;
+            }).join('');
+        }
+    }
+
+    // 4b. Top Selling Articles (Paid invoices) & Low Stock Alerts
+    const topArticlesEl = document.getElementById('dashboard-top-articles');
+    const topArticlesBadge = document.getElementById('dashboard-top-articles-badge');
+    if (topArticlesEl) {
+        const articleTotals = new Map();
+        let totalSoldUnits = 0;
+        invoices.filter(i => String(i?.status || '').toLowerCase() === 'paid').forEach(inv => {
+            (Array.isArray(inv?.items) ? inv.items : []).forEach(it => {
+                const name = String(it?.item_name || it?.dress || '').trim();
+                const qty = Number(it?.quantity || 0) || 0;
+                const amt = qty * (Number(it?.unit_price || 0) || 0);
+                if (!name || qty <= 0) return;
+                totalSoldUnits += qty;
+                if (!articleTotals.has(name)) articleTotals.set(name, { name, qty: 0, rev: 0 });
+                const rec = articleTotals.get(name);
+                rec.qty += qty;
+                rec.rev += amt;
+            });
+        });
+        if (topArticlesBadge) topArticlesBadge.textContent = `${totalSoldUnits} Sold`;
+        const topList = Array.from(articleTotals.values()).sort((a, b) => b.qty - a.qty).slice(0, 6);
+        if (!topList.length) {
+            topArticlesEl.innerHTML = '<div class="dashboard-empty-state"><i class="ph ph-t-shirt"></i><p class="text-sm">No paid article sales yet.</p></div>';
+        } else {
+            const maxQty = Math.max(...topList.map(x => x.qty), 1);
+            topArticlesEl.innerHTML = topList.map(row => `
+                <div class="std-bar-row">
+                    <span class="std-bar-label">${escapeHtml(row.name)}</span>
+                    <div class="std-bar-track"><div class="std-bar-fill" style="width: ${Math.round((row.qty / maxQty) * 100)}%; background: #10B981;"></div></div>
+                    <span class="std-bar-metric">${row.qty} pcs (₹${row.rev.toLocaleString('en-IN', { maximumFractionDigits: 0 })})</span>
+                </div>
+            `).join('');
+        }
+    }
+
+    const lowStockEl = document.getElementById('dashboard-low-stock');
+    const lowStockBadge = document.getElementById('dashboard-low-stock-badge');
+    if (lowStockEl) {
+        const lowRows = stockRows.filter(r => (Number(r?.stock) || 0) <= 30).sort((a, b) => (Number(a?.stock) || 0) - (Number(b?.stock) || 0)).slice(0, 6);
+        if (lowStockBadge) lowStockBadge.textContent = `${lowRows.length} Alert${lowRows.length === 1 ? '' : 's'}`;
+        if (!lowRows.length) {
+            lowStockEl.innerHTML = '<div class="dashboard-empty-state"><i class="ph ph-check-circle"></i><p class="text-sm">All stock levels are healthy.</p></div>';
+        } else {
+            lowStockEl.innerHTML = lowRows.map(r => `
+                <div class="activity-item">
+                    <div>
+                        <div style="font-weight: 600; font-size: 0.9rem;">${escapeHtml(r.item || '-')} ${r.size ? `(${escapeHtml(r.size)})` : ''}</div>
+                        <div class="text-xs text-muted">${r.standard ? `Std ${escapeHtml(r.standard)}` : 'All'} ${r.gender ? `&middot; ${escapeHtml(r.gender)}` : ''}</div>
+                    </div>
+                    <span class="badge ${(Number(r.stock) || 0) <= 10 ? 'badge-danger' : 'badge-warning'}">${Number(r.stock) || 0} left</span>
+                </div>
+            `).join('');
+        }
+    }
+
+    // 5. Recent Activities Feed
+    if (activityEl) {
+        if (!invoices.length) {
+            activityEl.innerHTML = `
+                <div class="dashboard-empty-state">
+                    <i class="ph ph-clock-counter-clockwise"></i>
+                    <p class="text-sm">No recent billing activity yet.</p>
+                </div>
+            `;
+        } else {
+            const recent = [...invoices]
+                .sort((a, b) => new Date(b?.created_at || 0) - new Date(a?.created_at || 0))
+                .slice(0, 8);
+            activityEl.innerHTML = recent.map(inv => {
+                const invNo = escapeHtml(String(inv?.invoice_number || `INV-${String(inv?.id || '').slice(0, 6)}`));
+                const stName = escapeHtml(String(inv?.student_name || 'Student'));
+                const stStd = escapeHtml(String(inv?.student_std || inv?.std || '-'));
+                const status = String(inv?.status || 'Draft').trim();
+                const isPaid = status.toLowerCase() === 'paid';
+                const badgeCls = isPaid ? 'badge-success' : 'badge-warning';
+                const amt = Number(inv?.total ?? inv?.amount ?? 0).toFixed(2);
+                const dt = inv?.created_at ? new Date(inv.created_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '';
+                return `
+                    <div class="activity-item">
+                        <div>
+                            <div style="font-weight: 600; font-size: 0.9rem;">${invNo} &middot; ${stName} <span class="text-muted text-sm">(Std ${stStd})</span></div>
+                            <div class="text-xs text-muted">${escapeHtml(dt)} &middot; ${escapeHtml(String(inv?.payment_mode || 'cash').toUpperCase())}</div>
+                        </div>
+                        <div style="text-align: right;">
+                            <div style="font-weight: 700;">₹${amt}</div>
+                            <span class="badge ${badgeCls}">${escapeHtml(status)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    }
+}
+
+function refreshDashboardData() {
+    if (!state.activeSchool?.id) return;
+    Promise.all([
+        fetchStudents({ force: true }),
+        fetchInvoices({ force: true }),
+    ]).finally(() => {
+        loadStocks();
+        renderDashboardOverview();
+        showToast('Dashboard refreshed with latest live data.');
+    });
+}
+
 function updateShoesSectionVisibility() {
     const cardShoes = document.getElementById('card-shoes');
-    if (!cardShoes) return;
-    
+    const navShoes = document.getElementById('nav-shoes');
     const targetSchoolId = 'b83340e5-e2ba-46e8-ab63-19f343fd3db3';
     const activeId = state.activeSchool?.id ? String(state.activeSchool.id) : '';
-    
-    if (activeId === targetSchoolId) {
-        cardShoes.classList.remove('hidden');
-    } else {
-        cardShoes.classList.add('hidden');
-    }
+    const isAllowed = state.user?.role !== 'viewer' && activeId === targetSchoolId;
+
+    if (cardShoes) cardShoes.classList.toggle('hidden', !isAllowed);
+    if (navShoes) navShoes.classList.toggle('hidden', !isAllowed);
+}
+
+function resetSchoolScopedState() {
+    state.students = [];
+    state.invoices = [];
+    state.stocks = [];
+    state.posItems = [];
+    state.shoeStocks = [];
+    state.shoeInvoices = [];
+    state.cart = {};
+    state.cartTotal = 0;
+    state.activeBillingStudent = null;
+    state.lastStudentsFetchedAt = 0;
+    state.lastInvoicesFetchedAt = 0;
+    state.studentsCurrentPage = 1;
+    state.invoicesCurrentPage = 1;
+    state.parentsCurrentPage = 1;
+    state.stocksCurrentPage = 1;
+    state.analytics = null;
+    renderDashboardOverview();
 }
 
 function continueWorkerToDashboard() {
@@ -1292,6 +1623,7 @@ function continueWorkerToDashboard() {
         return;
     }
 
+    resetSchoolScopedState();
     // Auto-select the first school for workers
     state.activeSchool = state.schools[0];
     persistActiveSchoolSession();
@@ -1299,8 +1631,12 @@ function continueWorkerToDashboard() {
     document.getElementById('active-school-name').textContent = state.activeSchool.name;
     updateTopbarUserInfo();
 
-    // Show all sections/actions for both admin and worker.
-    document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+    // Show admin-only sections except shoe stock (controlled strictly by updateShoesSectionVisibility)
+    document.querySelectorAll('.admin-only').forEach(el => {
+        if (el.id !== 'card-shoes' && el.id !== 'nav-shoes') {
+            el.classList.remove('hidden');
+        }
+    });
     updateShoesSectionVisibility();
 
     showView('app-shell');
@@ -1310,6 +1646,7 @@ function continueWorkerToDashboard() {
     loadUniformCatalog().finally(() => {
         fetchStudents({ force: true });
         fetchInvoices({ force: true });
+        loadStocks();
     });
 }
 
@@ -1320,6 +1657,7 @@ function continueToDashboard() {
         return;
     }
 
+    resetSchoolScopedState();
     state.activeSchool = state.schools.find(s => s.id === schoolId) || null;
     if (!state.activeSchool) return;
     persistActiveSchoolSession();
@@ -1330,8 +1668,12 @@ function continueToDashboard() {
     if (state.user?.role === 'viewer') {
         applyViewerAccess();
     } else {
-        // Show all sections/actions for both admin and worker.
-        document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
+        // Show admin-only sections except shoe stock (controlled strictly by updateShoesSectionVisibility)
+        document.querySelectorAll('.admin-only').forEach(el => {
+            if (el.id !== 'card-shoes' && el.id !== 'nav-shoes') {
+                el.classList.remove('hidden');
+            }
+        });
         updateShoesSectionVisibility();
     }
 
@@ -1342,6 +1684,7 @@ function continueToDashboard() {
     loadUniformCatalog().finally(() => {
         fetchStudents({ force: true });
         fetchInvoices({ force: true });
+        loadStocks();
     });
 }
 
@@ -1551,46 +1894,34 @@ function renderParentsTable() {
     pageParents.forEach(s => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td class="font-medium">${s.name}</td>
-            <td>${s.parent || '-'}</td>
-            <td>${s.phone || '-'}</td>
-            <td>${s.address || '-'}</td>
-            <td class="text-right"><button class="btn btn-icon-small"><i class="ph ph-pencil-simple"></i></button></td>
+            <td class="font-medium">${escapeHtml(s.name || '-')}</td>
+            <td>${escapeHtml(s.parent || '-')}</td>
+            <td>${escapeHtml(s.phone || '-')}</td>
+            <td>${escapeHtml(s.address || '-')}</td>
+            <td class="text-right"><button type="button" class="btn btn-icon-small" onclick="openEditParentModal('${s.id}')" title="Edit Parent Details"><i class="ph ph-pencil-simple"></i></button></td>
         `;
         tbody.appendChild(tr);
     });
 
     const paginationContainer = document.getElementById('parents-pagination');
     if (paginationContainer) {
-        if (totalParents <= PARENTS_PER_PAGE) {
+        if (totalParents === 0) {
             paginationContainer.style.display = 'none';
         } else {
             paginationContainer.style.display = 'flex';
-            
-            // Build the pagination controls HTML exactly as shown in the new mockup screenshot
-            let html = `<div class="premium-pagination">`;
-            
-            // Previous Button
             const prevDisabled = state.parentsCurrentPage === 1 ? 'disabled' : '';
-            html += `
-                <button class="pag-btn pag-prev" onclick="changeParentsPage(-1)" ${prevDisabled}>
-                    <i class="ph ph-chevron-left"></i> Previous
-                </button>
-            `;
-            
-            // Center Page Info
-            html += `<span class="pag-info">Page ${state.parentsCurrentPage} of ${totalPages}</span>`;
-            
-            // Next Button
             const nextDisabled = state.parentsCurrentPage === totalPages ? 'disabled' : '';
-            html += `
-                <button class="pag-btn pag-next" onclick="changeParentsPage(1)" ${nextDisabled}>
-                    Next <i class="ph ph-chevron-right"></i>
-                </button>
+            paginationContainer.innerHTML = `
+                <div class="premium-pagination">
+                    <button class="pag-btn pag-prev" onclick="changeParentsPage(-1)" ${prevDisabled}>
+                        <i class="ph ph-chevron-left"></i> Previous
+                    </button>
+                    <span class="pag-info">Page ${state.parentsCurrentPage} of ${totalPages}</span>
+                    <button class="pag-btn pag-next" onclick="changeParentsPage(1)" ${nextDisabled}>
+                        Next <i class="ph ph-chevron-right"></i>
+                    </button>
+                </div>
             `;
-            
-            html += `</div>`;
-            paginationContainer.innerHTML = html;
         }
     }
 }
@@ -1635,6 +1966,27 @@ function getLatestPaidInvoiceByStudentId(studentId) {
     return related[0];
 }
 
+function setInvoiceDateFilter(value) {
+    state.invoiceDateFilter = String(value || '').trim();
+    state.invoicesCurrentPage = 1;
+    fetchInvoices({ force: true, page: 1 });
+}
+
+function clearInvoiceDateFilter() {
+    state.invoiceDateFilter = '';
+    const dateEl = document.getElementById('export-sale-date-input');
+    if (dateEl) dateEl.value = '';
+    state.invoicesCurrentPage = 1;
+    fetchInvoices({ force: true, page: 1 });
+}
+
+function toLocalYMD(rawDate) {
+    if (!rawDate) return '';
+    const d = new Date(rawDate);
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function renderBillingStudentsTable(filterText = '', resetPage = false) {
     const tbody = document.querySelector('#billing-invoices-table tbody');
     const table = document.getElementById('billing-invoices-table');
@@ -1651,6 +2003,10 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
     const filtered = state.invoices.filter(inv => {
         const status = String(inv.status || '').trim().toLowerCase();
         if (state.invoiceStatusFilter !== 'all' && status !== state.invoiceStatusFilter) return false;
+        if (state.invoiceDateFilter) {
+            const invYmd = toLocalYMD(inv.sale_date || inv.invoice_date || inv.created_at);
+            if (!invYmd || invYmd > state.invoiceDateFilter) return false;
+        }
         const invoiceId = String(inv.id || '').toLowerCase();
         const fallbackId = String(inv.id || 'NA').split('-')[0].toUpperCase();
         let invoiceNumber = String(inv.invoice_number || `INV-${fallbackId}`).toUpperCase();
@@ -1691,13 +2047,14 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
     if (table) table.classList.remove('hidden');
     if (tableWrapper) tableWrapper.classList.remove('hidden');
 
-    const totalPages = Math.ceil(filtered.length / INVOICES_PER_PAGE) || 1;
+    const totalPages = state.invoicesTotalPages || Math.ceil(filtered.length / INVOICES_PER_PAGE) || 1;
     if (state.invoicesCurrentPage > totalPages) state.invoicesCurrentPage = totalPages;
     if (state.invoicesCurrentPage < 1) state.invoicesCurrentPage = 1;
 
-    const startIndex = (state.invoicesCurrentPage - 1) * INVOICES_PER_PAGE;
-    const endIndex = Math.min(startIndex + INVOICES_PER_PAGE, filtered.length);
-    const paginated = filtered.slice(startIndex, endIndex);
+    // Server already returns 1 page of <= INVOICES_PER_PAGE rows when paginated
+    const paginated = filtered.length > INVOICES_PER_PAGE
+        ? filtered.slice((state.invoicesCurrentPage - 1) * INVOICES_PER_PAGE, state.invoicesCurrentPage * INVOICES_PER_PAGE)
+        : filtered;
 
     const pageInfo = document.getElementById('billing-invoices-page-info');
     const btnPrev = document.getElementById('btn-prev-billing-invoices-page');
@@ -1706,7 +2063,7 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
     if (pageInfo) pageInfo.textContent = `Page ${state.invoicesCurrentPage} of ${totalPages}`;
     if (btnPrev) btnPrev.disabled = state.invoicesCurrentPage === 1;
     if (btnNext) btnNext.disabled = state.invoicesCurrentPage === totalPages;
-    if (paginationControls) paginationControls.style.display = totalPages > 1 ? 'flex' : 'none';
+    if (paginationControls) paginationControls.style.display = filtered.length > 0 ? 'flex' : 'none';
 
     paginated.forEach(inv => {
         const amount = Number(inv.total ?? inv.amount ?? 0);
@@ -1724,12 +2081,19 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
                 if (num.length > 20 && num.includes('-')) num = 'INV-' + num.split('-')[1].toUpperCase();
                 return num;
             })()}</td>
-            <td>${inv.student_name || '-'}</td>
-            <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
+            <td>${escapeHtml(inv.student_name || '-')}</td>
+            <td>
+                <div class="font-medium">${escapeHtml(inv.student_parent || '-')}</div>
+                <div class="text-xs text-muted">${escapeHtml(inv.student_mobile || '')}</div>
+            </td>
+            <td><span class="badge badge-outline">${escapeHtml(inv.student_std || inv.std || '-')}</span></td>
             <td>${invDateText}</td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
-            <td><span class="badge ${statusCls}">${status}</span></td>
+            <td>
+                <span class="badge ${statusCls}">${status}</span>
+                ${state.returnedInvoiceIds?.has(String(inv.id)) ? '<span class="badge badge-warning" style="margin-left:4px;">Returned</span>' : ''}
+            </td>
             <td class="text-right">
                 <button class="btn btn-outline btn-sm" style="color:var(--danger);" onclick="handleReturnInvoiceClick(event, '${inv.id}')" title="Return Items"><i class="ph ph-arrow-u-up-left"></i> Return</button>
                 <button class="btn btn-outline btn-sm" style="color:var(--danger); border-color:var(--danger); margin-left:0.4rem;" onclick="deleteInvoice(event, '${inv.id}')" title="Delete this invoice and restore stock"><i class="ph ph-trash"></i> Delete</button>
@@ -1751,8 +2115,8 @@ function renderBillingStudentsTable(filterText = '', resetPage = false) {
 }
 
 function changeInvoicesPage(delta) {
-    state.invoicesCurrentPage += delta;
-    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', false);
+    const next = Math.max(1, Math.min(state.invoicesTotalPages || 1, (state.invoicesCurrentPage || 1) + delta));
+    fetchInvoices({ force: true, page: next });
 }
 
 window.deleteInvoice = function (event, invoiceId) {
@@ -1841,16 +2205,19 @@ window.confirmReturnItem = function (invoiceId, itemId) {
         .then(res => res.json().then(data => ({ status: res.status, data })))
         .then(result => {
             if (result.status >= 200 && result.status < 300) {
-                showToast(result.data.message || 'Item returned successfully');
+                showToast(result.data.message || 'Item returned and stock restored');
+                state.returnedInvoiceIds.add(String(invoiceId));
+                try {
+                    localStorage.setItem('sut_returned_invoices', JSON.stringify(Array.from(state.returnedInvoiceIds)));
+                } catch (e) {}
 
-                // Auto reload visual state
+                // Auto reload visual state in real time (invoices, stocks, dashboard)
                 fetchInvoices({ force: true });
+                loadStocks();
 
                 if (result.data.deleted) {
-                    // If entire invoice deleted, close the modal
                     closeModal('return-items-modal');
                 } else {
-                    // Re-open modal to refresh item list
                     openReturnModal(invoiceId);
                 }
             } else {
@@ -2050,7 +2417,50 @@ function renderPaperBillFromSavedInvoice(invoice, items, student, schoolName) {
     openModal('bill-draft-modal');
 }
 
-async function exportTotalSaleXls(onlyToday = false) {
+// Helper to resolve invoice items without N+1 request storms:
+// Uses inv.items already returned by /invoices/school/<id>, and only fetches /details
+// (with bounded concurrency) when inv.items is not present.
+async function resolveInvoiceItemsBatch(invoices, concurrency = 5) {
+    const results = new Array(invoices.length);
+    let nextIndex = 0;
+
+    async function worker() {
+        while (nextIndex < invoices.length) {
+            const idx = nextIndex++;
+            const inv = invoices[idx];
+            if (Array.isArray(inv?.items)) {
+                results[idx] = inv.items;
+                continue;
+            }
+            try {
+                const res = await fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`);
+                const payload = await res.json();
+                const items = Array.isArray(payload?.items) ? payload.items : [];
+                if (inv) inv.items = items;
+                results[idx] = items;
+            } catch (err) {
+                console.warn('resolveInvoiceItemsBatch: failed to fetch details for invoice', inv?.id, err);
+                results[idx] = getCachedInvoiceItems(inv?.id) || [];
+            }
+        }
+    }
+
+    const workers = Array.from({ length: Math.min(concurrency, invoices.length) }, () => worker());
+    await Promise.all(workers);
+    return results;
+}
+
+function exportDateSaleXls() {
+    const dateInput = document.getElementById('export-sale-date-input');
+    const selectedDate = String(dateInput?.value || '').trim();
+    if (!selectedDate) {
+        showToast('Please select a date from the calendar first.', 'warning');
+        return;
+    }
+    return exportTotalSaleXls(selectedDate);
+}
+
+async function exportTotalSaleXls(targetDate = null) {
     try {
         if (typeof XLSX === 'undefined') {
             showToast('XLS export library not loaded.', 'error');
@@ -2064,8 +2474,10 @@ async function exportTotalSaleXls(onlyToday = false) {
             return;
         }
 
-        console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id, 'onlyToday:', onlyToday);
-        showToast(onlyToday ? "Preparing today's sale export..." : "Preparing export...", 'info');
+        const isDateFiltered = typeof targetDate === 'string' && targetDate.length > 0;
+        const onlyToday = targetDate === true;
+        console.log('exportTotalSaleXls: Starting for school', state.activeSchool?.id, 'targetDate:', targetDate);
+        showToast(isDateFiltered ? `Preparing sales export for ${targetDate}...` : 'Preparing total sale export...', 'info');
 
         let invoiceSource = Array.isArray(state.invoices) ? [...state.invoices] : [];
 
@@ -2083,57 +2495,58 @@ async function exportTotalSaleXls(onlyToday = false) {
             console.warn('exportTotalSaleXls: Falling back to cached invoice list for export', error);
         }
 
-        console.log('exportTotalSaleXls: Total invoices fetched:', invoiceSource.length);
-
-        const isToday = (inv) => {
+        const matchesDate = (inv) => {
             const rawDate = inv?.sale_date || inv?.invoice_date || inv?.created_at || '';
             if (!rawDate) return false;
             const date = new Date(rawDate);
             if (isNaN(date.getTime())) return false;
-            const today = new Date();
-            return date.getDate() === today.getDate() &&
-                   date.getMonth() === today.getMonth() &&
-                   date.getFullYear() === today.getFullYear();
+            const yyyy = date.getFullYear();
+            const mm = String(date.getMonth() + 1).padStart(2, '0');
+            const dd = String(date.getDate()).padStart(2, '0');
+            const localStr = `${yyyy}-${mm}-${dd}`;
+            if (isDateFiltered) return localStr === targetDate;
+            if (onlyToday) {
+                const now = new Date();
+                return date.getDate() === now.getDate() &&
+                       date.getMonth() === now.getMonth() &&
+                       date.getFullYear() === now.getFullYear();
+            }
+            return true;
         };
 
-        const isPuneSchool = (state.activeSchool?.id === 'e381a12e-ab05-426a-adc1-016369954b11' || 
+        const activeFilter = String(state.invoiceStatusFilter || 'all').toLowerCase();
+        const isPuneSchool = (state.activeSchool?.id === 'e381a12e-ab05-426a-adc1-016369954b11' ||
                               String(state.activeSchool?.name || '').toLowerCase().includes('pune'));
 
         let paidInvoices = invoiceSource.filter(inv => {
             const status = String(inv?.status || '').trim().toLowerCase();
-            if (isPuneSchool) {
-                return status === 'paid' || status === 'draft';
-            }
+            if (activeFilter === 'draft') return status === 'draft';
+            if (activeFilter === 'paid') return status === 'paid';
+            if (isPuneSchool) return status === 'paid' || status === 'draft';
             return status === 'paid';
         });
 
-        if (onlyToday) {
-            paidInvoices = paidInvoices.filter(inv => isToday(inv));
+        if (isDateFiltered || onlyToday) {
+            paidInvoices = paidInvoices.filter(inv => matchesDate(inv));
+        } else if (state.invoiceDateFilter) {
+            paidInvoices = paidInvoices.filter(inv => {
+                const invYmd = toLocalYMD(inv?.sale_date || inv?.invoice_date || inv?.created_at);
+                return invYmd && invYmd <= state.invoiceDateFilter;
+            });
         }
 
-        console.log('exportTotalSaleXls: Paid invoices for export:', paidInvoices.length);
+        console.log('exportTotalSaleXls: Invoices for export:', paidInvoices.length);
 
         if (!paidInvoices.length) {
-            if (onlyToday) {
-                showToast("No sales found for today to export.", "warning");
-                return;
-            }
-            console.warn('exportTotalSaleXls: No paid invoices found. Using all invoices as fallback.');
-            if (invoiceSource.length > 0) {
-                showToast(`No paid invoices found. Exporting all ${invoiceSource.length} invoices...`, 'warning');
-                paidInvoices = [...invoiceSource];
-            } else {
-                showToast('No invoices found to export.', 'error');
-                console.error('exportTotalSaleXls: No invoices at all in the data');
-                return;
-            }
+            showToast(isDateFiltered ? `No ${activeFilter === 'draft' ? 'draft' : 'paid'} sales found for ${targetDate}.` : 'No matching invoices found to export.', 'warning');
+            return;
         }
 
         console.log('exportTotalSaleXls: Processing export logic...');
         const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
-        const dateText = new Date().toISOString().slice(0, 10);
-        const fileName = onlyToday 
-            ? `${schoolName}_today_sales_${dateText}.xlsx`
+        const dateText = isDateFiltered ? targetDate : new Date().toISOString().slice(0, 10);
+        const fileName = isDateFiltered
+            ? `${schoolName}_sales_${targetDate}.xlsx`
             : `${schoolName}_total_sale_${dateText}.xlsx`;
         console.log('exportTotalSaleXls: Filename will be:', fileName);
 
@@ -2206,19 +2619,10 @@ async function exportTotalSaleXls(onlyToday = false) {
             invoiceArticlesById.set(invoiceId, extractSummaryArticleQtyMap(inv));
         });
 
-        // Fetch detailed invoice items for size-level export (Qty + Size columns)
+// Fetch detailed invoice items for size-level export (Qty + Size columns)
         const invoiceDetailsById = new Map();
         try {
-            const detailPromises = paidInvoices.map(inv =>
-                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
-                    .then(res => res.json())
-                    .then(payload => Array.isArray(payload?.items) ? payload.items : [])
-                    .catch(err => {
-                        console.warn('exportTotalSaleXls: failed to fetch details for invoice', inv.id, err);
-                        return [];
-                    })
-            );
-            const detailResults = await Promise.all(detailPromises);
+            const detailResults = await resolveInvoiceItemsBatch(paidInvoices);
             paidInvoices.forEach((inv, idx) => {
                 const items = Array.isArray(detailResults[idx]) ? detailResults[idx] : [];
                 invoiceDetailsById.set(String(inv.id), items);
@@ -2898,8 +3302,28 @@ async function exportTotalSaleXls(onlyToday = false) {
             return;
         }
 
+        // Prepend Revenue Summary sheet (Total, Cash, and Online breakdown)
+        const cashRev = cashInvoices.reduce((s, inv) => s + (Number(inv?.total ?? inv?.amount ?? 0) || 0), 0);
+        const onlineRev = onlineInvoices.reduce((s, inv) => s + (Number(inv?.total ?? inv?.amount ?? 0) || 0), 0);
+        const summaryRows = [
+            ['REVENUE SUMMARY', state.activeSchool?.name || 'School', isDateFiltered ? `Date: ${targetDate}` : (state.invoiceDateFilter ? `Up to: ${state.invoiceDateFilter}` : 'All Dates')],
+            [],
+            ['Payment Mode', 'Bill Count', 'Total Revenue (INR)'],
+            ['Cash', cashInvoices.length, Number(cashRev.toFixed(2))],
+            ['Online', onlineInvoices.length, Number(onlineRev.toFixed(2))],
+            ['TOTAL REVENUE', cashInvoices.length + onlineInvoices.length, Number((cashRev + onlineRev).toFixed(2))],
+        ];
+        const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+        summarySheet['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 22 }];
+        const reorderedBook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(reorderedBook, summarySheet, 'Revenue Summary');
+        book.SheetNames.forEach(name => {
+            XLSX.utils.book_append_sheet(reorderedBook, book.Sheets[name], name);
+        });
+        sheetsAdded++;
+
         console.log('exportTotalSaleXls: Calling XLSX.writeFile with', sheetsAdded, 'sheet(s)');
-        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
+        XLSX.writeFile(reorderedBook, fileName, { bookType: 'xlsx', cellStyles: true });
 
         console.log('exportTotalSaleXls: XLSX.writeFile completed successfully');
         showToast(`Sales exported successfully in one file with ${sheetsAdded} sheet${sheetsAdded > 1 ? 's' : ''}.`);
@@ -3052,16 +3476,7 @@ async function exportDraftSaleXls(onlyToday = false) {
         // Fetch detailed invoice items for size-level export (Qty + Size columns)
         const invoiceDetailsById = new Map();
         try {
-            const detailPromises = draftInvoices.map(inv =>
-                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
-                    .then(res => res.json())
-                    .then(payload => Array.isArray(payload?.items) ? payload.items : [])
-                    .catch(err => {
-                        console.warn('exportDraftSaleXls: failed to fetch details for invoice', inv.id, err);
-                        return [];
-                    })
-            );
-            const detailResults = await Promise.all(detailPromises);
+            const detailResults = await resolveInvoiceItemsBatch(draftInvoices);
             draftInvoices.forEach((inv, idx) => {
                 const items = Array.isArray(detailResults[idx]) ? detailResults[idx] : [];
                 invoiceDetailsById.set(String(inv.id), items);
@@ -3738,24 +4153,12 @@ async function exportArticleSalesByStandardXls() {
         const allStandards = new Set();
 
         // Fetch details for each invoice to get items and student standard
-        const itemFetchPromises = [];
-        for (const inv of paidInvoices) {
+        const resolvedItemsList = await resolveInvoiceItemsBatch(paidInvoices);
+        const itemResults = paidInvoices.map((inv, idx) => {
             const studentStd = String(inv?.student_std || inv?.std || '').trim();
             if (studentStd) allStandards.add(studentStd);
-
-            // Fetch invoice items via the details endpoint
-            itemFetchPromises.push(
-                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
-                    .then(res => res.json())
-                    .then(data => {
-                        const items = Array.isArray(data?.items) ? data.items : [];
-                        return { items, studentStd };
-                    })
-                    .catch(() => ({ items: [], studentStd }))
-            );
-        }
-
-        const itemResults = await Promise.all(itemFetchPromises);
+            return { items: Array.isArray(resolvedItemsList[idx]) ? resolvedItemsList[idx] : [], studentStd };
+        });
 
         // Build the pivot table data
         itemResults.forEach(result => {
@@ -3871,18 +4274,8 @@ async function exportArticleSalesBySize() {
             return;
         }
 
-        // Fetch item details for each invoice in parallel
-        const itemFetchPromises = [];
-        for (const inv of paidInvoices) {
-            itemFetchPromises.push(
-                fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
-                    .then(res => res.json())
-                    .then(data => Array.isArray(data?.items) ? data.items : [])
-                    .catch(() => [])
-            );
-        }
-
-        const itemResults = await Promise.all(itemFetchPromises);
+        // Resolve item details (reuses inv.items, bounded concurrency fallback)
+        const itemResults = await resolveInvoiceItemsBatch(paidInvoices);
 
         // Group and aggregate sold quantities by (Item Name, Size)
         const salesGroup = {}; // { "pant||26": { itemName: "Pant", size: "26", totalQty: 3 }, ... }
@@ -4364,6 +4757,128 @@ function exportShoeSalesBySizeXls() {
     }
 }
 
+async function exportCombinedStockAndSalesXls() {
+    if (typeof XLSX === 'undefined') {
+        showToast('XLS export library not loaded.', 'error');
+        return;
+    }
+
+    if (!state.activeSchool?.id) {
+        showToast('Select a school first.', 'error');
+        return;
+    }
+
+    showToast('Preparing combined Stock & Sold Report...', 'info');
+
+    try {
+        // 1. Fetch Remaining Stocks from backend
+        const stockResp = await fetch(`${API_BASE}/stocks/total-remaining-report?school_id=${encodeURIComponent(state.activeSchool.id)}`);
+        const stockData = await stockResp.json().catch(() => ({}));
+        const remainingRows = (stockResp.ok && stockData?.success && Array.isArray(stockData.rows)) ? stockData.rows : [];
+
+        // 2. Fetch all Paid invoices for Articles Sold by Size
+        const invResp = await fetch(`${API_BASE}/invoices/school/${encodeURIComponent(state.activeSchool.id)}?status=paid`);
+        const invPayload = await invResp.json().catch(() => ({}));
+        const paidInvoices = Array.isArray(invPayload?.data)
+            ? invPayload.data.filter(inv => String(inv?.status || '').trim().toLowerCase() === 'paid')
+            : [];
+        const itemResults = await resolveInvoiceItemsBatch(paidInvoices);
+
+        const salesGroup = {};
+        itemResults.forEach(items => {
+            (items || []).forEach(item => {
+                const rawName = String(item?.item_name || item?.dress || '').trim();
+                if (!rawName) return;
+                const displayName = rawName.replace(/_/g, ' ').replace(/\s+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+                const size = String(item?.size || '-').trim() || '-';
+                const qty = Number(item?.quantity || 0) || 0;
+                if (qty <= 0) return;
+
+                const groupKey = `${displayName.toLowerCase()}||${size.toLowerCase()}`;
+                if (!salesGroup[groupKey]) {
+                    salesGroup[groupKey] = { itemName: displayName, size, totalQty: 0 };
+                }
+                salesGroup[groupKey].totalQty += qty;
+            });
+        });
+
+        const sortedSales = Object.values(salesGroup).sort((a, b) => {
+            const cmp = a.itemName.localeCompare(b.itemName);
+            if (cmp !== 0) return cmp;
+            const aNum = Number(a.size);
+            const bNum = Number(b.size);
+            if (Number.isFinite(aNum) && Number.isFinite(bNum)) return aNum - bNum;
+            return a.size.localeCompare(b.size);
+        });
+
+        if (!remainingRows.length && !sortedSales.length) {
+            showToast('No stock or sales records found to export.', 'warning');
+            return;
+        }
+
+        // 3. Build single combined worksheet with full stock & sales summaries
+        const itemTotals = {};
+        remainingRows.forEach(r => {
+            const name = String(r.item || '').trim() || '-';
+            if (!itemTotals[name]) itemTotals[name] = { item: name, avail: 0, sold: 0 };
+            itemTotals[name].avail += Number(r.stock || 0);
+            itemTotals[name].sold += Number(r.sold_stock || 0);
+        });
+
+        const sheetRows = [];
+        sheetRows.push(['SECTION 1: ITEM & SIZE STOCK SUMMARY']);
+        sheetRows.push(['Item', 'Size', 'Available Stock', 'Sold Stock', 'Total Stock']);
+        if (remainingRows.length) {
+            remainingRows.forEach(r => {
+                const avail = Number(r.stock || 0);
+                const sold = Number(r.sold_stock || 0);
+                sheetRows.push([String(r.item || ''), String(r.size || '-'), avail, sold, avail + sold]);
+            });
+        } else {
+            sheetRows.push(['No remaining stock records', '-', 0, 0, 0]);
+        }
+
+        sheetRows.push([]);
+        sheetRows.push(['SECTION 2: STOCK BY ITEM (TOTAL QUANTITY)']);
+        sheetRows.push(['Item', 'Total Available Stock', 'Total Sold Stock', 'Total Stock']);
+        const itemSummaryList = Object.values(itemTotals).sort((a, b) => a.item.localeCompare(b.item));
+        if (itemSummaryList.length) {
+            itemSummaryList.forEach(t => {
+                sheetRows.push([t.item, t.avail, t.sold, t.avail + t.sold]);
+            });
+        } else {
+            sheetRows.push(['No stock items', 0, 0, 0]);
+        }
+
+        sheetRows.push([]);
+        sheetRows.push(['SECTION 3: ARTICLES SOLD BY SIZE (PAID BILLS)']);
+        sheetRows.push(['Item Name', 'Item Size', 'Total Sold Quantity']);
+        if (sortedSales.length) {
+            sortedSales.forEach(s => {
+                sheetRows.push([s.itemName, s.size, Number(s.totalQty)]);
+            });
+        } else {
+            sheetRows.push(['No paid sales recorded yet', '-', 0]);
+        }
+
+        const sheet = XLSX.utils.aoa_to_sheet(sheetRows);
+        sheet['!cols'] = [{ wch: 28 }, { wch: 16 }, { wch: 20 }, { wch: 16 }, { wch: 16 }];
+
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, sheet, 'Stock & Sales Report');
+
+        const schoolName = String(state.activeSchool?.name || 'School').replace(/[^a-z0-9]+/gi, '_');
+        const dateText = new Date().toISOString().slice(0, 10);
+        const fileName = `${schoolName}_stock_and_sold_report_${dateText}.xlsx`;
+
+        XLSX.writeFile(book, fileName, { bookType: 'xlsx', cellStyles: true });
+        showToast('Combined Stock & Sold Report exported successfully.');
+    } catch (err) {
+        console.error('exportCombinedStockAndSalesXls error', err);
+        showToast(`Export error: ${err?.message || 'Unable to export combined stock report'}`, 'error');
+    }
+}
+
 function exportTotalRemainingStocksXls() {
     if (typeof XLSX === 'undefined') {
         showToast('XLS export library not loaded.', 'error');
@@ -4481,12 +4996,19 @@ function renderInvoicesTable() {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="font-medium">#${invoiceLabel}</td>
-            <td>${inv.student_name || '-'}</td>
-            <td><span class="badge badge-outline">${inv.student_std || inv.std || '-'}</span></td>
+            <td>${escapeHtml(inv.student_name || '-')}</td>
+            <td>
+                <div class="font-medium">${escapeHtml(inv.student_parent || '-')}</div>
+                <div class="text-xs text-muted">${escapeHtml(inv.student_mobile || '')}</div>
+            </td>
+            <td><span class="badge badge-outline">${escapeHtml(inv.student_std || inv.std || '-')}</span></td>
             <td>${invDateText}</td>
             <td><span class="badge badge-secondary">${paymentMode}</span></td>
             <td class="font-bold text-primary">₹${amount.toFixed(2)}</td>
-            <td><span class="badge ${statusCls}">${status}</span></td>
+            <td>
+                <span class="badge ${statusCls}">${status}</span>
+                ${state.returnedInvoiceIds?.has(String(inv.id)) ? '<span class="badge badge-warning" style="margin-left:4px;">Returned</span>' : ''}
+            </td>
             <td class="text-right">
                 <button class="btn btn-outline btn-sm" onclick="viewInvoice(event, '${inv.id}')" title="View invoice">
                     <i class="ph ph-eye"></i> View
@@ -4638,6 +5160,78 @@ window.markInvoiceItemReady = function (invoiceId, itemName) {
         });
 };
 
+function findAvailableStockForDraftItem(itemName, size, std) {
+    const stocks = Array.isArray(state.stocks) ? state.stocks : [];
+    const normItem = normalizeItemKey(itemName);
+    const normSize = String(size || '').trim().toLowerCase();
+    const cleanSize = normSize === '-' ? '' : normSize;
+    const normStd = String(std || '').trim().toLowerCase();
+
+    let bestMatch = null;
+    let bestScore = -1;
+    stocks.forEach(s => {
+        const sItem = normalizeItemKey(s?.item || '');
+        const sSize = String(s?.size || '').trim().toLowerCase();
+        if (sItem !== normItem || sSize !== cleanSize) return;
+        const sStd = String(s?.standard || '').trim().toLowerCase();
+        let score = 10;
+        if (normStd && sStd === normStd) score += 20;
+        if (score > bestScore) {
+            bestScore = score;
+            bestMatch = s;
+        }
+    });
+    return bestMatch ? (Number(bestMatch.stock) || 0) : 0;
+}
+
+function openDraftBillInBillingPOS(invoiceId) {
+    const inv = (state.invoices || []).find(i => String(i.id) === String(invoiceId));
+    if (!inv) {
+        showToast('Draft invoice not found.', 'error');
+        return;
+    }
+    const student = (state.students || []).find(s => String(s.id) === String(inv.student_id));
+    if (!student) {
+        showToast('Student record not found for this draft.', 'error');
+        return;
+    }
+
+    state.activeBillingStudent = student;
+    state.editingDraftInvoiceId = String(inv.id);
+    state.cart = {};
+    state.billingSizeByItemId = {};
+    state.billingPriceByItemId = {};
+    state.pendingItems.clear();
+
+    const prefillItems = (items) => {
+        (items || []).forEach(line => {
+            const lineKey = normalizeItemKey(line.item_name || line.dress || '');
+            const posItem = (state.posItems || []).find(p => normalizeItemKey(p.name) === lineKey);
+            if (!posItem) return;
+            const qty = Number(line.quantity || 0) || 0;
+            if (qty <= 0) return;
+            state.cart[posItem.id] = qty;
+            if (line.size && line.size !== '-') state.billingSizeByItemId[posItem.id] = String(line.size);
+            if (Number(line.unit_price) > 0) state.billingPriceByItemId[posItem.id] = Number(line.unit_price);
+        });
+        switchNav('billing-pos');
+        const fullSetCb = document.getElementById('full-uniform-set-checkbox');
+        if (fullSetCb) fullSetCb.checked = false;
+        renderPOSItems('');
+        updateCartUI();
+        showToast(`Loaded Draft #${inv.invoice_number || ''} into Billing POS. Edit items/sizes or confirm payment.`, 'info');
+    };
+
+    if (Array.isArray(inv.items) && inv.items.length) {
+        prefillItems(inv.items);
+    } else {
+        fetch(`${API_BASE}/invoices/${encodeURIComponent(inv.id)}/details`)
+            .then(r => r.json())
+            .then(d => prefillItems(Array.isArray(d?.items) ? d.items : []))
+            .catch(() => prefillItems([]));
+    }
+}
+
 function renderDraftBillsWithPendingItems() {
     const container = document.getElementById('draft-bills-container');
     if (!container) return;
@@ -4650,23 +5244,19 @@ function renderDraftBillsWithPendingItems() {
         return;
     }
 
-    container.innerHTML = '<div class="text-muted p-3">Loading pending bills...</div>';
+    const draftInvoices = invoices.filter(inv => String(inv?.status || '').trim().toLowerCase() === 'draft');
+    if (!draftInvoices.length) {
+        container.innerHTML = '<div class="empty-state"><i class="ph ph-inbox"></i><p>No draft bills found.</p></div>';
+        return;
+    }
 
-    Promise.all(invoices.map(inv => {
-        return fetch(`${API_BASE}/invoices/${inv.id}/details`)
-            .then(res => res.json())
-            .then(data => ({
-                invoice: inv,
-                items: Array.isArray(data?.items) ? data.items : [],
-            }))
-            .catch(() => ({
-                invoice: inv,
-                items: Array.isArray(inv.items) ? inv.items : getCachedInvoiceItems(inv.id),
-            }));
-    })).then(results => {
-        const draftBillsWithPending = results.filter(({ invoice, items }) => {
-            const isDraft = String(invoice?.status || '').trim().toLowerCase() === 'draft';
-            return isDraft && invoiceHasPendingItems({ items });
+    const renderResolvedDrafts = (itemsList) => {
+        const results = draftInvoices.map((inv, idx) => ({
+            invoice: inv,
+            items: Array.isArray(itemsList[idx]) ? itemsList[idx] : [],
+        }));
+        const draftBillsWithPending = results.filter(({ invoice }) => {
+            return String(invoice?.status || '').trim().toLowerCase() === 'draft';
         });
 
         container.innerHTML = '';
@@ -4677,9 +5267,13 @@ function renderDraftBillsWithPendingItems() {
         }
 
         draftBillsWithPending.forEach(({ invoice: inv, items: resolvedItems }) => {
+        const allItemsReady = resolvedItems.length > 0 && resolvedItems.every(it => {
+            const avail = findAvailableStockForDraftItem(it.item_name || it.dress, it.size, inv.student_std);
+            return avail >= (Number(it.quantity) || 1);
+        });
         const invoiceCard = document.createElement('div');
         invoiceCard.className = 'card mb-3';
-        invoiceCard.style.borderLeft = '4px solid #ff9800';
+        invoiceCard.style.borderLeft = allItemsReady ? '4px solid #10B981' : '4px solid #ff9800';
         
         let invoiceLabel = String(inv.invoice_number || '').trim();
         if (!invoiceLabel) {
@@ -4689,15 +5283,19 @@ function renderDraftBillsWithPendingItems() {
         const amount = Number(inv.total ?? inv.amount ?? 0);
         
         invoiceCard.innerHTML = `
-            <div class="card-header" style="background: #fff3cd; border-bottom: 1px solid #ffe082;">
+            <div class="card-header" style="background: ${allItemsReady ? '#ECFDF5' : '#fff3cd'}; border-bottom: 1px solid ${allItemsReady ? '#A7F3D0' : '#ffe082'};">
                 <div class="flex-between">
                     <div>
-                        <h4 style="margin: 0; color: #ff6f00;">#${invoiceLabel}</h4>
-                        <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">Student: <strong>${inv.student_name || '-'}</strong> (Std: ${inv.student_std || '-'})</p>
+                        <h4 style="margin: 0; color: ${allItemsReady ? '#047857' : '#ff6f00'};">#${invoiceLabel}</h4>
+                        <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">Student: <strong>${escapeHtml(inv.student_name || '-')}</strong> (Std: ${escapeHtml(inv.student_std || '-')})</p>
                     </div>
                     <div style="text-align: right;">
-                        <p style="margin: 0; font-size: 1.1em; color: #ff6f00; font-weight: bold;">₹${amount.toFixed(2)}</p>
-                        <p style="margin: 4px 0 0 0; font-size: 0.85em;"><span class="badge badge-warning">DRAFT</span></p>
+                        <p style="margin: 0; font-size: 1.1em; color: ${allItemsReady ? '#047857' : '#ff6f00'}; font-weight: bold;">₹${amount.toFixed(2)}</p>
+                        <p style="margin: 4px 0 0 0; font-size: 0.85em;">
+                            <span class="badge ${allItemsReady ? 'badge-success' : 'badge-warning'}">
+                                ${allItemsReady ? 'ALL STOCK AVAILABLE — READY' : 'WAITING FOR STOCK'}
+                            </span>
+                        </p>
                     </div>
                 </div>
             </div>
@@ -4708,8 +5306,8 @@ function renderDraftBillsWithPendingItems() {
                 <button class="btn btn-outline btn-sm" onclick="openGeneratedInvoice('${inv.id}')" title="View invoice">
                     <i class="ph ph-eye"></i> View Invoice
                 </button>
-                <button class="btn btn-warning btn-sm" onclick="markDraftInvoicePaid(null, '${inv.id}')">
-                    <i class="ph ph-check-circle"></i> Mark Entire Bill as Paid
+                <button class="btn btn-primary btn-sm" onclick="openDraftBillInBillingPOS('${inv.id}')" style="margin-left: 0.5rem;">
+                    <i class="ph ph-pencil-simple"></i> Edit / Pay in Billing POS
                 </button>
                 <button class="btn btn-outline btn-sm" onclick="deleteInvoice(null, '${inv.id}')" style="margin-left: 0.5rem;">
                     <i class="ph ph-trash"></i> Delete
@@ -4730,26 +5328,23 @@ function renderDraftBillsWithPendingItems() {
             }
 
             const itemsHtml = items.map(item => {
-                const { quantity, qtyShipped, qtyPending, isPending } = getPaperBillDisplayQuantities(item, Number(item?.quantity || 0));
-                const pendingDisplay = String(qtyPending);
+                const qty = Number(item?.quantity || 0) || 1;
+                const availStock = findAvailableStockForDraftItem(item.item_name || item.dress, item.size, inv.student_std);
+                const isAvailableNow = availStock >= qty;
 
                 return `
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee;">
                         <div>
                             <strong>${getDisplayItemName(item.item_name || item.dress || 'Item', inv.student_std)}</strong>
                             <p style="margin: 4px 0 0 0; font-size: 0.9em; color: #666;">
-                                   ${pendingDisplay} | ${quantity}${item.size ? ` | Size: ${item.size}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
+                                Qty: ${qty}${item.size ? ` | Size: ${escapeHtml(item.size)}` : ''} | ₹${Number(item.unit_price || 0).toFixed(2)}
                             </p>
                         </div>
                         <div>
-                            ${isPending ? `
-                                <span style="color: #ff9800; font-weight: bold; margin-right: 8px;">PENDING</span>
-                                <button class="btn btn-sm btn-warning" onclick="markInvoiceItemReady('${inv.id}', '${(item.item_name || item.dress || '').replace(/'/g, "&apos;")}')" style="white-space: nowrap;">
-                                    <i class="ph ph-check"></i> Mark Ready
-                                </button>
-                            ` : `
-                                <span style="color: #4CAF50; font-weight: bold;">✓ READY</span>
-                            `}
+                            ${isAvailableNow
+                                ? `<span class="badge badge-success">✓ IN STOCK (${availStock} avail)</span>`
+                                : `<span class="badge badge-warning">⏳ OUT OF STOCK (${availStock} avail / need ${qty})</span>`
+                            }
                         </div>
                     </div>
                 `;
@@ -4760,25 +5355,34 @@ function renderDraftBillsWithPendingItems() {
 
         if (cachedItems.length) {
             renderInvoiceItems(cachedItems);
-        }
-
-        fetch(`${API_BASE}/invoices/${inv.id}/details`)
-            .then(res => res.json())
-            .then(data => {
-                const fetchedItems = Array.isArray(data?.items) ? data.items : [];
-                const items = fetchedItems.length ? fetchedItems : cachedItems;
-                if (items.length) cacheInvoiceItems(inv.id, items);
-                renderInvoiceItems(items);
-            })
-            .catch(err => {
-                console.error('Failed to load invoice items:', err);
-                if (!cachedItems.length) {
+        } else {
+            fetch(`${API_BASE}/invoices/${inv.id}/details`)
+                .then(res => res.json())
+                .then(data => {
+                    const fetchedItems = Array.isArray(data?.items) ? data.items : [];
+                    if (fetchedItems.length) cacheInvoiceItems(inv.id, fetchedItems);
+                    renderInvoiceItems(fetchedItems);
+                })
+                .catch(err => {
+                    console.error('Failed to load invoice items:', err);
                     const itemsContainer = document.getElementById(`draft-bill-items-${inv.id}`);
                     if (itemsContainer) itemsContainer.innerHTML = '<p class="text-danger">Failed to load items.</p>';
-                }
-            });
+                });
+        }
         });
-    });
+    };
+
+    if (draftInvoices.every(inv => Array.isArray(inv?.items))) {
+        renderResolvedDrafts(draftInvoices.map(inv => inv.items));
+    } else {
+        container.innerHTML = '<div class="text-muted p-3">Loading pending bills...</div>';
+        resolveInvoiceItemsBatch(draftInvoices)
+            .then(renderResolvedDrafts)
+            .catch(err => {
+                console.error('renderDraftBillsWithPendingItems error:', err);
+                container.innerHTML = '<div class="empty-state"><i class="ph ph-warning-circle"></i><p>Failed to load pending bills.</p></div>';
+            });
+    }
 }
 
 
@@ -5183,18 +5787,40 @@ function openAddParentModal() {
     openModal('add-parent-modal');
 }
 
+function openEditParentModal(studentId) {
+    const student = state.students.find(s => String(s.id) === String(studentId));
+    if (!student) {
+        showToast('Student record not found.', 'error');
+        return;
+    }
+
+    openAddParentModal();
+
+    const modalTitle = document.querySelector('#add-parent-modal .modal-header h2, #add-parent-modal h2, #add-parent-modal h3');
+    if (modalTitle) modalTitle.textContent = 'Update Parent Details';
+
+    const select = document.getElementById('add-parent-student');
+    if (select) select.value = String(student.id);
+
+    const nameInput = document.getElementById('add-parent-name');
+    if (nameInput) nameInput.value = student.parent || '';
+
+    const phoneInput = document.getElementById('add-parent-phone');
+    if (phoneInput) phoneInput.value = student.phone || '';
+
+    const addrInput = document.getElementById('add-parent-address');
+    if (addrInput) addrInput.value = student.address || '';
+}
+
 function handleAddParent(e) {
     e.preventDefault();
-    console.log('handleAddParent called');
 
     const studentId = document.getElementById('add-parent-student')?.value?.trim();
     const parentName = document.getElementById('add-parent-name')?.value?.trim();
     const parentPhone = document.getElementById('add-parent-phone')?.value?.trim();
-
-    console.log('Form data:', { studentId, parentName, parentPhone });
+    const parentAddress = document.getElementById('add-parent-address')?.value?.trim();
 
     if (!studentId) {
-        console.log('No student selected');
         showToast('Please select a student', 'error');
         return;
     }
@@ -5202,9 +5828,8 @@ function handleAddParent(e) {
     const payload = {
         parent_name: parentName || '',
         mobile_no: parentPhone || '',
+        address: parentAddress || '',
     };
-
-    console.log('Sending payload:', payload);
 
     fetch(`${API_BASE}/students/${studentId}`, {
         method: 'PUT',
@@ -5213,18 +5838,30 @@ function handleAddParent(e) {
     })
         .then(res => res.json())
         .then(data => {
-            console.log('Response:', data);
             if (data.message?.includes('successfully')) {
+                const target = state.students.find(s => String(s.id) === String(studentId));
+                if (target) {
+                    target.parent = payload.parent_name;
+                    target.phone = payload.mobile_no;
+                    target.address = payload.address;
+                    if (target.uniform_data) {
+                        target.uniform_data.parent_name = payload.parent_name;
+                        target.uniform_data.mobile_no = payload.mobile_no;
+                        target.uniform_data.address = payload.address;
+                    }
+                }
                 closeModal('add-parent-modal');
-                showToast('Parent details added successfully');
-                fetchStudents();
+                showToast('Parent details updated successfully');
+                renderParentsTable();
+                renderStudentsTable(document.getElementById('search-student')?.value || '');
+                fetchStudents({ force: true });
             } else {
-                showToast(data.message || 'Failed to add parent details', 'error');
+                showToast(data.message || 'Failed to update parent details', 'error');
             }
         })
         .catch(err => {
             console.error('handleAddParent error', err);
-            showToast('Connection error while adding parent details', 'error');
+            showToast('Connection error while updating parent details', 'error');
         });
 }
 
@@ -5239,8 +5876,26 @@ function setupBillingView() {
     document.getElementById('bill-student-house').textContent = s.house || '-';
 
     document.getElementById('search-items').value = '';
-    renderPOSItems('');
-    updateCartUI();
+    const fullSetCb = document.getElementById('full-uniform-set-checkbox');
+    if (fullSetCb) {
+        fullSetCb.checked = true;
+        toggleFullUniformSet(true);
+    } else {
+        renderPOSItems('');
+        updateCartUI();
+    }
+
+    const prevPaid = (state.invoices || []).filter(inv =>
+        String(inv?.student_id || '') === String(s.id) && String(inv?.status || '').toLowerCase() === 'paid'
+    );
+    if (prevPaid.length > 0) {
+        const boughtItems = new Set();
+        prevPaid.forEach(inv => (inv.items || []).forEach(it => {
+            if (it?.item_name || it?.dress) boughtItems.add(it.item_name || it.dress);
+        }));
+        const listStr = boughtItems.size ? ` (${Array.from(boughtItems).join(', ')})` : '';
+        showToast(`Note: ${s.name} already has ${prevPaid.length} paid bill(s)${listStr}.`, 'warning');
+    }
 }
 
 function startBillingForStudent(studentId) {
@@ -5318,7 +5973,12 @@ function renderPOSItems(filterText = '') {
 
     sortPosItems(filtered, billingGenderToken).forEach(item => {
         const qty = state.cart[item.id] || 0;
-        const unitPrice = getBillingUnitPrice(item.id);
+        const selectedSize = state.billingSizeByItemId[item.id] || '';
+        const storedPrice = getBillingUnitPrice(item.id);
+        const unitPrice = storedPrice > 0 ? storedPrice : getBillingStudentUnitPrice(item, selectedSize);
+        if (unitPrice > 0 && storedPrice <= 0) {
+            state.billingPriceByItemId[item.id] = unitPrice;
+        }
         const card = document.createElement('div');
         card.className = 'product-card';
         const sizes = item.sizes?.length ? item.sizes : ['XS', 'S', 'M', 'L', 'XL'];
@@ -5328,7 +5988,7 @@ function renderPOSItems(filterText = '') {
             <div class="product-image">${renderProductIconMarkup(item)}</div>
             <div class="product-info">
                 <div class="product-title">${getDisplayItemName(item)}</div>
-                <div class="product-price">${unitPrice > 0 ? `₹${unitPrice}` : 'Price from DB'}</div>
+                <div class="product-price">₹${Number(unitPrice || 0).toFixed(2).replace(/\.00$/, '')}</div>
                 <div class="size-select-container mt-2">
                     <select class="size-select" onchange="updateItemSize(${item.id}, this.value)">
                         <option value="">Size</option>
@@ -5649,6 +6309,17 @@ function persistInvoice(status, paymentMode, utrNo) {
                 // Clear pending items and cart on success
                 state.pendingItems.clear();
                 state.cart = {};
+                if (state.editingDraftInvoiceId) {
+                    const oldDraftId = state.editingDraftInvoiceId;
+                    state.editingDraftInvoiceId = null;
+                    fetch(`${API_BASE}/invoices/${encodeURIComponent(oldDraftId)}`, { method: 'DELETE' })
+                        .finally(() => fetchInvoices({ force: true }));
+                }
+                if (Array.isArray(data?.warnings) && data.warnings.length) {
+                    data.warnings.forEach(w => showToast(w, 'warning'));
+                }
+                loadStocks();
+                renderDashboardOverview();
 
                 return {
                     ok: true,
@@ -6137,7 +6808,8 @@ function mockImportStudents() {
         .then(({ status, data }) => {
             if (status >= 200 && status < 300 && data.message?.includes('successfully')) {
                 showToast(data.message || 'Students imported successfully');
-                fetchStudents();
+                toggleStudentExcelUpload(false);
+                fetchStudents({ force: true });
                 switchNav('students-list');
                 return;
             }
@@ -6188,11 +6860,21 @@ function downloadStudentCSVTemplate() {
 
 function toggleDropdown(studentId) {
     document.querySelectorAll('.dropdown').forEach(el => {
-        if (el.id !== `dropdown-${studentId}`) el.classList.remove('show');
+        if (el.id !== `dropdown-${studentId}`) el.classList.remove('show', 'dropup');
     });
 
     const el = document.getElementById(`dropdown-${studentId}`);
-    if (el) el.classList.toggle('show');
+    if (!el) return;
+
+    const willShow = !el.classList.contains('show');
+    el.classList.remove('dropup');
+    if (willShow) {
+        const rect = el.getBoundingClientRect();
+        if (window.innerHeight - rect.bottom < 120 && rect.top > 140) {
+            el.classList.add('dropup');
+        }
+    }
+    el.classList.toggle('show', willShow);
 }
 
 function closeDropdown(studentId) {
@@ -6233,9 +6915,15 @@ function deleteSelectedStudents() {
         .then(res => res.json())
         .then(data => {
             if (data.message?.includes('successfully')) {
+                const deletedSet = new Set(ids.map(String));
+                state.students = state.students.filter(s => !deletedSet.has(String(s.id)));
                 state.selectedStudentIds.clear();
+                renderStudentsTable(document.getElementById('search-student')?.value || '');
+                renderParentsTable();
+                renderDashboardOverview();
                 showToast(data.message);
-                fetchStudents();
+                fetchStudents({ force: true });
+                fetchDashboardAnalytics();
             } else {
                 showToast(data.message || 'Failed to delete students', 'error');
             }
@@ -6374,7 +7062,7 @@ function initApp() {
 
     document.getElementById('search-student')?.addEventListener('input', debounce((e) => renderStudentsTable(e.target.value || '', true)));
     document.getElementById('search-shoes-student')?.addEventListener('input', debounce((e) => renderShoesStudentsTable(e.target.value || '', true)));
-    document.getElementById('search-billing-student')?.addEventListener('input', debounce((e) => renderBillingStudentsTable(e.target.value || '', true)));
+    document.getElementById('search-billing-student')?.addEventListener('input', debounce(() => fetchInvoices({ force: true, page: 1 }), 250));
     document.getElementById('search-items')?.addEventListener('input', debounce((e) => renderPOSItems(e.target.value || '')));
     document.getElementById('search-items-student')?.addEventListener('input', debounce((e) => renderStudentPOSItems(e.target.value || '')));
 
@@ -6419,6 +7107,29 @@ function initApp() {
         name.textContent = file.name;
         disp.classList.remove('hidden');
     });
+
+    // Restore sidebar collapsed state
+    try {
+        if (localStorage.getItem('sut_sidebar_collapsed') === '1') {
+            toggleSidebar(true);
+        }
+    } catch (e) {}
+
+    // Background real-time auto-refresh every 8 seconds (skips active POS editing & open modals)
+    if (!window.__suarcheAutoRefreshTimer) {
+        window.__suarcheAutoRefreshTimer = setInterval(() => {
+            const shell = document.getElementById('app-shell');
+            if (!shell || shell.classList.contains('hidden')) return;
+            if (!state.activeSchool?.id) return;
+            const onBillingPos = !document.getElementById('subview-billing-pos')?.classList.contains('hidden');
+            const hasOpenModal = document.querySelector('.modal:not(.hidden)');
+            if (onBillingPos || hasOpenModal) return;
+
+            fetchStudents({ force: true });
+            fetchInvoices({ force: true });
+            loadStocks();
+        }, 8000);
+    }
 
     // Initialize browser history routing state and popstate listener
     if (!history.state) {
@@ -6567,9 +7278,11 @@ function loadStocks() {
                 // Store stocks in state for later use
                 state.stocks = data.stocks || [];
                 renderStocksTable();
+                renderDashboardOverview();
             } else {
                 state.stocks = [];
                 renderStocksTable();
+                renderDashboardOverview();
             }
         })
         .catch(err => {
@@ -6587,8 +7300,14 @@ function renderStocksTable() {
 
     table.innerHTML = '';
 
+    const paginationControls = document.getElementById('stocks-pagination');
+    const pageInfo = document.getElementById('stocks-page-info');
+    const btnPrev = document.getElementById('btn-prev-stocks-page');
+    const btnNext = document.getElementById('btn-next-stocks-page');
+
     if (!state.stocks || state.stocks.length === 0) {
         emptyMsg.classList.remove('hidden');
+        if (paginationControls) paginationControls.style.display = 'none';
         return;
     }
 
@@ -6670,7 +7389,20 @@ function renderStocksTable() {
         return String(a.size).localeCompare(String(b.size));
     });
 
-    rows.forEach((stock) => {
+    const totalPages = Math.ceil(rows.length / STOCKS_PER_PAGE) || 1;
+    if (state.stocksCurrentPage > totalPages) state.stocksCurrentPage = totalPages;
+    if (state.stocksCurrentPage < 1) state.stocksCurrentPage = 1;
+
+    const startIndex = (state.stocksCurrentPage - 1) * STOCKS_PER_PAGE;
+    const endIndex = Math.min(startIndex + STOCKS_PER_PAGE, rows.length);
+    const paginatedRows = rows.slice(startIndex, endIndex);
+
+    if (pageInfo) pageInfo.textContent = `Page ${state.stocksCurrentPage} of ${totalPages}`;
+    if (btnPrev) btnPrev.disabled = state.stocksCurrentPage === 1;
+    if (btnNext) btnNext.disabled = state.stocksCurrentPage === totalPages;
+    if (paginationControls) paginationControls.style.display = rows.length > 0 ? 'flex' : 'none';
+
+    paginatedRows.forEach((stock) => {
         const row = document.createElement('tr');
         row.innerHTML = `
             <td>${stock.item || '-'}</td>
@@ -6683,6 +7415,11 @@ function renderStocksTable() {
         `;
         table.appendChild(row);
     });
+}
+
+function changeStocksPage(delta) {
+    state.stocksCurrentPage += delta;
+    renderStocksTable();
 }
 
 function deleteSchoolStock() {
@@ -6722,8 +7459,18 @@ function setInvoiceStatusFilter(value) {
     if (invoiceSelect && invoiceSelect.value !== state.invoiceStatusFilter) invoiceSelect.value = state.invoiceStatusFilter;
     if (billingSelect && billingSelect.value !== state.invoiceStatusFilter) billingSelect.value = state.invoiceStatusFilter;
 
-    renderInvoicesTable();
-    renderBillingStudentsTable(document.getElementById('search-billing-student')?.value || '', true);
+    state.invoicesCurrentPage = 1;
+    fetchInvoices({ force: true, page: 1 }).finally(() => {
+        const draftSection = document.getElementById('billing-draft-pending-section');
+        if (draftSection) {
+            if (state.invoiceStatusFilter === 'draft') {
+                draftSection.classList.remove('hidden');
+                renderDraftBillsWithPendingItems();
+            } else {
+                draftSection.classList.add('hidden');
+            }
+        }
+    });
 }
 
 // ==================== SHOE STOCKS MANAGEMENT ====================

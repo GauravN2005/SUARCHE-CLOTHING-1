@@ -1,6 +1,7 @@
 # Student Routes
 import csv
 import io
+import re
 from flask import Blueprint, request, jsonify
 
 try:
@@ -71,27 +72,39 @@ CSV_ITEM_ALIASES = {
 
 
 def _first_present_value(row, keys):
+    if not isinstance(row, dict):
+        return ""
+    norm_row = {
+        re.sub(r"[^a-z0-9]+", "", str(k or "").strip().lower()): v
+        for k, v in row.items()
+    }
     for key in keys:
-        if key in row and str(row.get(key, "")).strip() != "":
+        if key in row and str(row.get(key) or "").strip() != "":
             return str(row.get(key)).strip()
-        key_upper = key.upper()
-        if key_upper in row and str(row.get(key_upper, "")).strip() != "":
-            return str(row.get(key_upper)).strip()
-        key_title = key.title()
-        if key_title in row and str(row.get(key_title, "")).strip() != "":
-            return str(row.get(key_title)).strip()
+        norm_key = re.sub(r"[^a-z0-9]+", "", str(key or "").strip().lower())
+        if norm_key in norm_row and str(norm_row.get(norm_key) or "").strip() != "":
+            return str(norm_row.get(norm_key)).strip()
     return ""
 
 
+_CACHED_STUDENTS_TABLE = None
+
 def _resolve_students_table():
+    global _CACHED_STUDENTS_TABLE
+    if _CACHED_STUDENTS_TABLE:
+        return _CACHED_STUDENTS_TABLE
+
     candidates = ["students", "student", "samata_students", "samata_school_students"]
     for table_name in candidates:
         try:
             supabase.table(table_name).select("*").limit(1).execute()
+            _CACHED_STUDENTS_TABLE = table_name
             return table_name
         except Exception:
             continue
-    return None
+
+    _CACHED_STUDENTS_TABLE = "students"
+    return _CACHED_STUDENTS_TABLE
 
 
 def _table_exists(table_name):
@@ -166,7 +179,7 @@ def _read_excel_file(file_obj):
 
 @students_bp.route("/students/school/<school_id>", methods=["GET"])
 def get_students_by_school(school_id):
-    """Get all students for a specific school using pagination to avoid the 1000 limit"""
+    """Get students for a specific school, supporting optional ?page=&limit=&search= pagination."""
     try:
         is_allowed, err_resp = check_viewer_access(school_id=school_id)
         if not is_allowed:
@@ -176,6 +189,65 @@ def get_students_by_school(school_id):
         if not students_table:
             return jsonify({"message": "Students table not found in database"}), 500
 
+        search = str(request.args.get("search") or "").strip()
+        page_arg = request.args.get("page")
+        limit_arg = request.args.get("limit")
+
+        # If caller requests paginated/filtered results, return a single bounded page + total count
+        if page_arg is not None or limit_arg is not None:
+            import math
+            from supabase_client import get_connection, release_connection
+            import psycopg2.extras
+
+            page = max(1, int(page_arg or 1))
+            page_limit = min(1000, max(1, int(limit_arg or 12)))
+            offset_val = (page - 1) * page_limit
+
+            conn, pool = get_connection()
+            try:
+                cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                where_parts = ["school_id = %s"]
+                params = [str(school_id)]
+                if search:
+                    like_pat = f"%{search.lower()}%"
+                    where_parts.append("(LOWER(COALESCE(student_name, '')) LIKE %s OR LOWER(COALESCE(std, '')) LIKE %s OR LOWER(COALESCE(parent_name, '')) LIKE %s)")
+                    params.extend([like_pat, like_pat, like_pat])
+                where_sql = " WHERE " + " AND ".join(where_parts)
+
+                cursor.execute(f"SELECT COUNT(*) AS cnt FROM {students_table}{where_sql};", tuple(params))
+                total_count = int((cursor.fetchone() or {}).get("cnt") or 0)
+
+                cursor.execute(
+                    f"SELECT * FROM {students_table}{where_sql} ORDER BY sr_no ASC LIMIT %s OFFSET %s;",
+                    tuple(params + [page_limit, offset_val]),
+                )
+                rows = [dict(r) for r in (cursor.fetchall() or [])]
+                cursor.close()
+            finally:
+                release_connection(conn, pool)
+
+            total_pages = max(1, math.ceil(total_count / page_limit))
+            return jsonify({
+                "data": rows,
+                "page": page,
+                "limit": page_limit,
+                "total": total_count,
+                "total_pages": total_pages,
+                "has_more": page < total_pages,
+            }), 200
+
+        if search:
+            rows = (
+                supabase.table(students_table)
+                .select("*")
+                .eq("school_id", school_id)
+                .ilike("student_name", f"%{search}%")
+                .order("sr_no", desc=False)
+                .execute()
+                .data or []
+            )
+            return jsonify(rows), 200
+
         all_students = []
         limit = 1000
         offset = 0
@@ -183,6 +255,7 @@ def get_students_by_school(school_id):
             response = supabase.table(students_table)\
                 .select("*")\
                 .eq("school_id", school_id)\
+                .order("sr_no", desc=False)\
                 .range(offset, offset + limit - 1)\
                 .execute()
             data = response.data or []
@@ -213,6 +286,7 @@ def create_student():
         std = str(data.get("std") or "").strip()
         gender = str(data.get("gender") or "").strip()
         house = str(data.get("house") or "").strip()
+        address = str(data.get("address") or "").strip()
         parent_name = str(data.get("parent_name") or "").strip()
         mobile_no = str(data.get("mobile_no") or "").strip()
         
@@ -225,6 +299,7 @@ def create_student():
             "std": std,
             "gender": gender,
             "house": house,
+            "address": address,
             "parent_name": parent_name,
             "mobile_no": mobile_no,
         }
@@ -286,7 +361,7 @@ def update_student(student_id):
         
         # Build update payload with only provided fields
         update_payload = {}
-        for key in ["student_name", "std", "gender", "house", "parent_name", "mobile_no"]:
+        for key in ["student_name", "std", "gender", "house", "address", "parent_name", "mobile_no"]:
             if key in data:
                 update_payload[key] = str(data.get(key) or "").strip()
 
@@ -377,16 +452,62 @@ def bulk_import_students():
         if not payload:
             return jsonify({"message": "No valid student rows found in file"}), 400
 
+        # Smart upsert: match existing students in this school by sr_no or (student_name, std)
+        # so re-uploading the same Excel updates changed rows without creating duplicates.
+        existing_rows = []
+        offset = 0
+        while True:
+            ex_resp = (
+                supabase.table(students_table)
+                .select("id, sr_no, student_name, std")
+                .eq("school_id", school_id)
+                .range(offset, offset + 999)
+                .execute()
+            )
+            batch_ex = ex_resp.data or []
+            existing_rows.extend(batch_ex)
+            if len(batch_ex) < 1000:
+                break
+            offset += 1000
+
+        by_sr_no = {}
+        by_name_std = {}
+        for ex in existing_rows:
+            if ex.get("sr_no") is not None:
+                by_sr_no[int(ex["sr_no"])] = ex["id"]
+            key = (str(ex.get("student_name") or "").strip().lower(), str(ex.get("std") or "").strip().lower())
+            if key[0]:
+                by_name_std[key] = ex["id"]
+
+        to_insert = []
+        updated_count = 0
+        for row in payload:
+            match_id = None
+            if row.get("sr_no") is not None and int(row["sr_no"]) in by_sr_no:
+                match_id = by_sr_no[int(row["sr_no"])]
+            else:
+                k = (row["student_name"].strip().lower(), row["std"].strip().lower())
+                match_id = by_name_std.get(k)
+
+            if match_id:
+                update_fields = {k: v for k, v in row.items() if k != "school_id"}
+                supabase.table(students_table).update(update_fields).eq("id", match_id).execute()
+                updated_count += 1
+            else:
+                to_insert.append(row)
+
         inserted_count = 0
         chunk_size = 500
-        for i in range(0, len(payload), chunk_size):
-            batch = payload[i:i + chunk_size]
+        for i in range(0, len(to_insert), chunk_size):
+            batch = to_insert[i:i + chunk_size]
             response = supabase.table(students_table).insert(batch).execute()
             inserted_count += len(response.data or [])
 
         return jsonify({
-            "message": f"Bulk import successfully completed. Added {inserted_count} students.",
-            "count": inserted_count
+            "message": f"Bulk import successfully completed. Added {inserted_count}, updated {updated_count} students.",
+            "count": inserted_count + updated_count,
+            "inserted": inserted_count,
+            "updated": updated_count,
         }), 201
     except Exception as e:
         print(f"Bulk import error: {str(e)}")

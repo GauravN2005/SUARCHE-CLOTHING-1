@@ -2,6 +2,10 @@ __pycache__/
 *.py[cod]
 .env
 .env.*
+!.env.example
 .vercel/
 server.log
 server2.log
+*.db
+*.db-shm
+*.db-wal

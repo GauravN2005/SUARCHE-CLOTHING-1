@@ -20,7 +20,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
     <!-- Production API Base URL Configuration -->
     <script src="deploy-config.js"></script>
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=7">
     <style>
         /* Hard override to ensure updated invoice styling even if old CSS is cached */
         #bill-draft-modal .modal-content {
@@ -395,22 +395,56 @@
     <!-- MAIN DASHBOARD SHELL -->
     <div id="app-shell" class="hidden">
 
+        <!-- Floating Collapsible Sidebar Navigation -->
+        <aside id="floating-sidebar" class="sidebar floating-sidebar">
+            <div class="sidebar-brand">
+                <img src="img/SUARCHE%20CLOTHING%20LOGO.png" alt="Suarche Clothing Logo" class="brand-logo" style="max-height: 40px; cursor: pointer;" onclick="switchNav('dashboard')" />
+                <span class="sidebar-brand-divider"></span>
+                <span class="brand-text" style="font-size: 0.95rem; line-height: 1.2; cursor: pointer;" onclick="switchNav('dashboard')">Suarche<br>POS</span>
+                <button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Minimize / Maximize Sidebar">
+                    <i class="ph ph-caret-left"></i>
+                </button>
+            </div>
+            <nav class="sidebar-nav">
+                <button type="button" class="nav-item active" data-target="dashboard" title="Dashboard" onclick="switchNav('dashboard')">
+                    <i class="ph-fill ph-squares-four"></i>
+                    <span>Dashboard</span>
+                </button>
+                <button type="button" id="nav-parents" class="nav-item" data-target="parents" title="Parents Details" onclick="switchNav('parents')">
+                    <i class="ph ph-users-three"></i>
+                    <span>Parents Details</span>
+                </button>
+                <button type="button" id="nav-students" class="nav-item" data-target="students-list" title="Add / View Students" onclick="switchNav('students-list')">
+                    <i class="ph ph-graduation-cap"></i>
+                    <span>Add / View Students</span>
+                </button>
+                <button type="button" id="nav-billing" class="nav-item" data-target="billing" title="Billing / Invoice" onclick="switchNav('billing')">
+                    <i class="ph ph-receipt"></i>
+                    <span>Billing / Invoice</span>
+                </button>
+                <button type="button" id="nav-stocks" class="nav-item admin-only" data-target="stocks" title="Available Stocks" onclick="switchNav('stocks')">
+                    <i class="ph ph-cube"></i>
+                    <span>Available Stocks</span>
+                </button>
+                <button type="button" id="nav-shoes" class="nav-item hidden" data-target="shoes" title="Shoes Stock" onclick="switchNav('shoes')">
+                    <i class="ph ph-footprints"></i>
+                    <span>Shoes Stock</span>
+                </button>
+            </nav>
+        </aside>
+
         <!-- Main Content Area -->
         <main class="main-content">
             <!-- Top Navigation Bar -->
             <header class="topbar">
                 <div class="topbar-left" style="display: flex; align-items: center; gap: 1rem;">
-                    <div style="cursor: pointer; display: flex; align-items: center;" onclick="switchNav('dashboard')">
-                        <img src="img/SUARCHE%20CLOTHING%20LOGO.png" alt="Suarche Clothing Logo" style="height: 48px; object-fit: contain;" />
-                    </div>
-                    <div class="active-school-badge">
+                    <div class="active-school-badge" style="cursor: pointer;" onclick="showView('view-school-select')" title="Change School">
                         <i class="ph-fill ph-buildings"></i>
                         <span id="active-school-name">School Name</span>
-                        <button class="btn-icon-small text-muted" onclick="showView('view-school-select')"
-                            title="Change School"><i class="ph ph-arrows-left-right"></i></button>
+                        <button type="button" class="btn-icon-small text-muted" style="border: none; background: transparent; cursor: pointer;" title="Change School"><i class="ph ph-caret-down"></i></button>
                     </div>
                 </div>
-                <div class="topbar-right" style="display: flex; align-items: center; gap: 1.5rem;">
+                <div class="topbar-right" style="display: flex; align-items: center; gap: 1rem;">
                     <div class="user-badge">
                         <div class="avatar"><i class="ph-fill ph-user"></i></div>
                         <div class="user-info">
@@ -418,14 +452,13 @@
                             <span class="user-role badge badge-primary" id="active-user-role">Worker</span>
                         </div>
                     </div>
-                    <button class="btn btn-outline" onclick="showChangePasswordModal()"
-                        style="border: none; padding: 0.5rem; background: var(--bg-color);">
-                        <i class="ph ph-lock-key"></i> <span style="font-weight: 600;">Change Password</span>
+                    <span class="topbar-divider"></span>
+                    <button type="button" class="topbar-action-btn" onclick="showChangePasswordModal()">
+                        <i class="ph ph-lock-simple"></i> <span>Change Password</span>
                     </button>
-                    <button class="btn btn-outline text-danger" onclick="logout()"
-                        style="border: none; padding: 0.5rem; background: var(--bg-color);">
-                        <i class="ph ph-sign-out" style="font-size: 1.25rem;"></i> <span
-                            style="font-weight: 600;">Logout</span>
+                    <span class="topbar-divider"></span>
+                    <button type="button" class="topbar-action-btn" onclick="logout()">
+                        <i class="ph ph-sign-out"></i> <span>Logout</span>
                     </button>
                 </div>
             </header>
@@ -435,93 +468,133 @@
 
                 <!-- Sub-View: Dashboard Home (PAGE 4) -->
                 <div id="subview-dashboard" class="subview active">
-                    <div class="page-header">
-                        <h1 class="page-title">Dashboard Overview</h1>
-                        <p class="text-muted">Quick actions and summary for the selected school.</p>
-                    </div>
-
-                    <div class="dashboard-grid">
-                        <!-- Action Cards -->
-                        <div class="action-card card hover-lift" onclick="switchNav('parents')">
-                            <div class="action-icon bg-orange-light text-orange"><i class="ph ph-user-list"></i></div>
-                            <h3>Parents Details</h3>
-                            <p>View parent contact information</p>
-                        </div>
-                        <div class="action-card card hover-lift" onclick="switchNav('students-list')">
-                            <div class="action-icon bg-blue-light text-blue"><i class="ph ph-user-plus"></i></div>
-                            <h3>Add/View Students</h3>
-                            <p>Manage student profiles and details</p>
-                        </div>
-                        <div class="action-card card hover-lift admin-only" onclick="switchNav('students-upload')">
-                            <div class="action-icon bg-green-light text-green"><i class="ph ph-file-xls"></i></div>
-                            <h3>Upload Student Excel</h3>
-                            <p>Bulk import student data</p>
-                        </div>
-                        <div class="action-card card hover-lift" onclick="switchNav('billing')">
-                            <div class="action-icon bg-purple-light text-purple"><i class="ph ph-receipt"></i></div>
-                            <h3>Billing / Invoice</h3>
-                            <p>Create new POS bills for students</p>
-                        </div>
-                        
-                        <div class="action-card card hover-lift" onclick="switchNav('invoices')">
-                            <div class="action-icon bg-orange-light text-orange"><i class="ph ph-files"></i></div>
-                            <h3>Draft Bills</h3>
-                            <p>View and manage draft invoices</p>
-                        </div>
-                        <div class="action-card card hover-lift admin-only" onclick="switchNav('stocks')">
-                            <div class="action-icon bg-teal-light text-teal"><i class="ph ph-package"></i></div>
-                            <h3>Available Stocks</h3>
-                            <p>Manage inventory and upload stock data</p>
-                        </div>
-                        <div id="card-shoes" class="action-card card hover-lift admin-only hidden" onclick="switchNav('shoes')">
-                            <div class="action-icon bg-blue-light text-blue"><i class="ph ph-footprints"></i></div>
-                            <h3>Shoes Stock</h3>
-                            <p>Upload and manage shoe stock inventory</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Sub-View: Upload Student Data (PAGE 5) -->
-                <div id="subview-students-upload" class="subview hidden">
-                    <div class="page-header flex-between">
+                    <div class="page-header flex-between" style="margin-bottom: 1.5rem;">
                         <div>
-                            <h1 class="page-title">Upload Student Data</h1>
-                            <button class="btn btn-text text-sm p-0 m-0" onclick="switchNav('students-list')">
-                                <i class="ph ph-arrow-left"></i> Back to Students
-                            </button>
+                            <h1 class="page-title">Dashboard Overview</h1>
+                            <p class="text-muted">Live real-time metrics, standard-wise billing, and recent activity.</p>
                         </div>
-                        <button class="btn btn-outline" onclick="switchNav('dashboard')">Back to Dashboard</button>
+                        <button class="btn btn-primary" onclick="refreshDashboardData()">
+                            <i class="ph ph-arrows-clockwise"></i> Refresh Live Data
+                        </button>
                     </div>
-                    <div class="card p-xl">
-                        <div class="upload-area text-center border-dashed p-xl radius-md mb-4" id="main-upload-area">
-                            <i class="ph ph-upload-simple upload-icon"></i>
-                            <h3>Upload Excel File</h3>
-                            <p class="text-muted">Upload Excel file containing student data (.xls or .xlsx)<br>
-                                <em>Required columns: Serial Number, Standard, Student Name, Phone Number</em>
-                            </p>
 
-                            <input type="file" id="bulk-student-file" accept=".xls,.xlsx,.csv" class="hidden">
-                            <div class="flex-center gap-2 mt-4">
-                                <button class="btn btn-primary"
-                                    onclick="document.getElementById('bulk-student-file').click()">
-                                    Choose File
-                                </button>
-                                <button class="btn btn-outline" onclick="downloadStudentCSVTemplate()">
-                                    <i class="ph ph-file-csv"></i> Download Template CSV
-                                </button>
+                    <!-- Real-time KPI Cards -->
+                    <div class="dashboard-kpi-grid">
+                        <div class="kpi-card card hover-lift" onclick="switchNav('stocks')" style="cursor: pointer;">
+                            <div class="kpi-card-top">
+                                <div class="kpi-icon"><i class="ph ph-cube"></i></div>
+                                <div class="kpi-meta">
+                                    <span class="kpi-label">Total Stocks</span>
+                                    <span class="kpi-value" id="kpi-total-stocks">0</span>
+                                </div>
                             </div>
-                            <div id="bulk-file-display" class="hidden mt-4">
-                                <span class="badge badge-success" id="bulk-file-name"></span>
+                            <span class="kpi-sub" id="kpi-total-stocks-sub">Loading inventory...</span>
+                        </div>
+                        <div class="kpi-card card hover-lift" onclick="switchNav('students-list')" style="cursor: pointer;">
+                            <div class="kpi-card-top">
+                                <div class="kpi-icon"><i class="ph-fill ph-users-three"></i></div>
+                                <div class="kpi-meta">
+                                    <span class="kpi-label">Total Students</span>
+                                    <span class="kpi-value" id="kpi-total-students">0</span>
+                                </div>
+                            </div>
+                            <span class="kpi-sub" id="kpi-total-students-sub">Enrolled in school</span>
+                        </div>
+                        <div class="kpi-card card hover-lift" onclick="switchNav('billing')" style="cursor: pointer;">
+                            <div class="kpi-card-top">
+                                <div class="kpi-icon"><i class="ph ph-currency-inr"></i></div>
+                                <div class="kpi-meta">
+                                    <span class="kpi-label">Today's Revenue</span>
+                                    <span class="kpi-value" id="kpi-today-revenue">₹0.00</span>
+                                </div>
+                            </div>
+                            <span class="kpi-sub" id="kpi-today-bills-sub">0 paid bills today</span>
+                        </div>
+                        <div class="kpi-card card hover-lift" onclick="switchNav('billing')" style="cursor: pointer;">
+                            <div class="kpi-card-top">
+                                <div class="kpi-icon"><i class="ph-fill ph-chart-bar"></i></div>
+                                <div class="kpi-meta">
+                                    <span class="kpi-label">Overall Revenue</span>
+                                    <span class="kpi-value" id="kpi-overall-revenue">₹0.00</span>
+                                </div>
+                            </div>
+                            <span class="kpi-sub" id="kpi-overall-bills-sub">0 paid bills total</span>
+                        </div>
+                    </div>
+
+                    <!-- Standard-wise Chart & Recent Activities (Stacked Full-Width Cards) -->
+                    <div class="dashboard-analytics-stack">
+                        <div class="card chart-card">
+                            <div class="flex-between">
+                                <div>
+                                    <h3>Bills by Standard</h3>
+                                    <p class="text-sm text-muted">Real-time bill share, count &amp; revenue per standard</p>
+                                </div>
+                                <span class="badge badge-primary" id="dashboard-chart-total-bills">0 Bills</span>
+                            </div>
+                            <div class="dashboard-inner-panel">
+                                <div class="std-analytics-split">
+                                    <div id="dashboard-std-pie" class="std-pie-wrap"></div>
+                                    <div id="dashboard-std-chart" class="std-bar-chart">
+                                        <div class="dashboard-empty-state">
+                                            <i class="ph ph-file-text"></i>
+                                            <p class="text-sm">No bills generated yet for this school.</p>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <div class="flex-end">
-                            <button class="btn btn-primary" id="btn-import-students" onclick="mockImportStudents()">
-                                <i class="ph ph-download-simple"></i> Import Students
-                            </button>
+
+                        <div class="dashboard-two-col">
+                            <div class="card chart-card">
+                                <div class="flex-between">
+                                    <div>
+                                        <h3>Top Selling Articles</h3>
+                                        <p class="text-sm text-muted">Most sold uniform items (Paid bills)</p>
+                                    </div>
+                                    <span class="badge badge-primary" id="dashboard-top-articles-badge">0 Sold</span>
+                                </div>
+                                <div class="dashboard-inner-panel" style="min-height: 120px;">
+                                    <div id="dashboard-top-articles" class="std-bar-chart"></div>
+                                </div>
+                            </div>
+
+                            <div class="card chart-card">
+                                <div class="flex-between">
+                                    <div>
+                                        <h3>Low Stock Alerts</h3>
+                                        <p class="text-sm text-muted">Items with 30 or fewer units left</p>
+                                    </div>
+                                    <span class="badge badge-warning" id="dashboard-low-stock-badge">0 Alerts</span>
+                                </div>
+                                <div class="dashboard-inner-panel" style="min-height: 120px;">
+                                    <div id="dashboard-low-stock" class="activity-list"></div>
+                                </div>
+                            </div>
                         </div>
 
+                        <div class="card activity-card">
+                            <div class="flex-between">
+                                <div>
+                                    <h3>Recent Activities</h3>
+                                    <p class="text-sm text-muted">Latest billing &amp; invoice updates</p>
+                                </div>
+                                <button class="btn btn-text text-sm p-0" style="color: var(--primary); font-weight: 600;" onclick="switchNav('billing')">View All</button>
+                            </div>
+                            <div class="dashboard-inner-panel">
+                                <div id="dashboard-recent-activities" class="activity-list">
+                                    <div class="dashboard-empty-state">
+                                        <i class="ph ph-clock-counter-clockwise"></i>
+                                        <p class="text-sm">No recent billing activity yet.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
+
+                <!-- Legacy Upload Container kept hidden for backward compatibility -->
+                <div id="subview-students-upload" class="subview hidden"></div>
 
                 <!-- Sub-View: Student List Page (PAGE 6) -->
                 <div id="subview-students-list" class="subview hidden">
@@ -544,8 +617,41 @@
                             <button class="btn btn-primary" id="btn-add-student" onclick="openAddStudentModal()">
                                 <i class="ph ph-plus"></i> Add Student
                             </button>
-                            <button class="btn btn-primary admin-only" onclick="switchNav('students-upload')">
+                            <button class="btn btn-primary admin-only" id="btn-toggle-student-upload" onclick="toggleStudentExcelUpload()">
                                 <i class="ph ph-upload-simple"></i> Upload Excel
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Integrated Inline Student Excel Upload Panel -->
+                    <div id="inline-student-upload-panel" class="card p-lg mb-4 hidden">
+                        <div class="flex-between mb-3">
+                            <div>
+                                <h3>Upload Student Excel / CSV</h3>
+                                <p class="text-sm text-muted">Required columns: Serial Number, Standard, Student Name, Phone Number (.xls, .xlsx, .csv)</p>
+                            </div>
+                            <button class="btn btn-outline btn-sm" onclick="toggleStudentExcelUpload(false)">
+                                <i class="ph ph-x"></i> Close
+                            </button>
+                        </div>
+                        <div class="upload-area text-center border-dashed p-lg radius-md mb-3" id="main-upload-area">
+                            <i class="ph ph-upload-simple upload-icon"></i>
+                            <input type="file" id="bulk-student-file" accept=".xls,.xlsx,.csv" class="hidden">
+                            <div class="flex-center gap-2 mt-2">
+                                <button class="btn btn-primary" onclick="document.getElementById('bulk-student-file').click()">
+                                    Choose File
+                                </button>
+                                <button class="btn btn-outline" onclick="downloadStudentCSVTemplate()">
+                                    <i class="ph ph-file-csv"></i> Download Template CSV
+                                </button>
+                            </div>
+                            <div id="bulk-file-display" class="hidden mt-3">
+                                <span class="badge badge-success" id="bulk-file-name"></span>
+                            </div>
+                        </div>
+                        <div class="flex-end">
+                            <button class="btn btn-primary" id="btn-import-students" onclick="mockImportStudents()">
+                                <i class="ph ph-download-simple"></i> Import Students
                             </button>
                         </div>
                     </div>
@@ -671,6 +777,7 @@
                                 <tr>
                                     <th>Invoice ID</th>
                                     <th>Student Name</th>
+                                    <th>Parent Details</th>
                                     <th>Standard</th>
                                     <th>Date</th>
                                     <th>Payment Mode</th>
@@ -708,9 +815,13 @@
                             </button>
                         </div>
                         <div class="invoice-toolbar">
-                            <button class="btn btn-outline" onclick="exportTotalSaleXls(true)">
-                                <i class="ph ph-file-xls"></i> Export Today's Sale
-                            </button>
+                            <div class="flex gap-2" style="align-items: center;">
+                                <input type="date" id="export-sale-date-input" class="form-control" onchange="setInvoiceDateFilter(this.value)" title="Filter bills up to this date (or export this single date)" style="width: auto; padding: 0.45rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit;">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="clearInvoiceDateFilter()" title="Show all dates" style="padding: 0.45rem 0.6rem;">All Dates</button>
+                                <button class="btn btn-outline" onclick="exportDateSaleXls()">
+                                    <i class="ph ph-calendar"></i> Export Date Sale
+                                </button>
+                            </div>
                             <button class="btn btn-primary" onclick="exportTotalSaleXls()">
                                 <i class="ph ph-file-xls"></i> Export Total Sale
                             </button>
@@ -737,6 +848,7 @@
                                 <tr>
                                     <th>Invoice ID</th>
                                     <th>Student Name</th>
+                                    <th>Parent Details</th>
                                     <th>Standard</th>
                                     <th>Date</th>
                                     <th>Payment Mode</th>
@@ -765,23 +877,23 @@
                             Next <i class="ph ph-caret-right"></i>
                         </button>
                     </div>
-                </div>
 
-                <!-- Sub-View: Draft Bills with Pending Items -->
-                <div id="subview-draft-bills" class="subview hidden">
-                    <div class="page-header flex-between">
-                        <div>
-                            <h1 class="page-title">Pending Items - Complete Bills</h1>
-                            <button class="btn btn-text text-sm p-0 m-0" onclick="switchNav('dashboard')">
-                                <i class="ph ph-arrow-left"></i> Back to Dashboard
-                            </button>
+                    <!-- Integrated Draft Bills / Pending Items Section (visible when Status = Draft) -->
+                    <div id="billing-draft-pending-section" class="hidden mt-4">
+                        <div class="page-header flex-between" style="margin-bottom: 1rem;">
+                            <div>
+                                <h2 class="page-title" style="font-size: 1.2rem;">Draft Bills — Pending Items</h2>
+                                <p class="text-sm text-muted">Mark pending items ready or complete draft bills directly here.</p>
+                            </div>
+                        </div>
+                        <div id="draft-bills-container">
+                            <!-- Draft bills with pending items will be rendered here -->
                         </div>
                     </div>
-
-                    <div id="draft-bills-container">
-                        <!-- Draft bills with pending items will be rendered here -->
-                    </div>
                 </div>
+
+                <!-- Legacy Draft Bills Sub-View kept hidden for backward compatibility -->
+                <div id="subview-draft-bills" class="subview hidden"></div>
 
                 <!-- Sub-View: POS Billing (PAGE 7, 8, 9) -->
                 <div id="subview-billing-pos" class="subview hidden">
@@ -953,13 +1065,10 @@
                         <p class="text-muted text-xs mt-2 mb-0">Required columns: Item, Size, Available Stock (or Standard, Item, Gender, Size, Price, Stock)</p>
                     </div>
 
-                    <!-- Export Options (Centered) -->
-                    <div style="display: flex; justify-content: center; gap: 1rem; margin: 3rem 0; flex-wrap: wrap;">
-                        <button class="btn btn-outline" onclick="exportTotalRemainingStocksXls()" style="min-width: 200px;">
-                            <i class="ph ph-box"></i> Export Total Remaining Stocks
-                        </button>
-                        <button class="btn btn-outline" onclick="exportArticleSalesBySize()" style="min-width: 200px;">
-                            <i class="ph ph-file-xls"></i> Articles Sold by Size
+                    <!-- Combined Export Option (Centered) -->
+                    <div style="display: flex; justify-content: center; gap: 1rem; margin: 2rem 0; flex-wrap: wrap;">
+                        <button class="btn btn-primary" onclick="exportCombinedStockAndSalesXls()" style="min-width: 260px;">
+                            <i class="ph ph-file-xls"></i> Export Stock &amp; Sold Report (XLS)
                         </button>
                     </div>
 
@@ -983,6 +1092,17 @@
                             <h3>No Stock Records</h3>
                             <p>Please upload stock inventory to see available items.</p>
                         </div>
+                    </div>
+
+                    <!-- Stocks Pagination Controls -->
+                    <div id="stocks-pagination" class="pagination-controls mb-4" style="display: none;">
+                        <button id="btn-prev-stocks-page" class="btn btn-outline btn-sm" onclick="changeStocksPage(-1)">
+                            <i class="ph ph-caret-left"></i> Previous
+                        </button>
+                        <span id="stocks-page-info" class="text-sm font-medium">Page 1 of 1</span>
+                        <button id="btn-next-stocks-page" class="btn btn-outline btn-sm" onclick="changeStocksPage(1)">
+                            Next <i class="ph ph-caret-right"></i>
+                        </button>
                     </div>
                 </div>
 
@@ -1363,9 +1483,6 @@
                     <input type="text" id="edit-student-utr" placeholder="Enter registration UTR if any">
                 </div>
 
-                <div class="section-title mb-3 mt-4">
-                    <h3>Uniform Details (from uploaded student file)</h3>
-                </div>
                 <div class="pos-grid" id="edit-student-uniform-grid">
                     <!-- generated by JS -->
                 </div>
@@ -1402,6 +1519,10 @@
                 <div class="form-group">
                     <label>Parent Phone <span class="text-danger">*</span></label>
                     <input type="tel" id="add-parent-phone" required placeholder="Enter phone number">
+                </div>
+                <div class="form-group">
+                    <label>Address</label>
+                    <input type="text" id="add-parent-address" placeholder="Enter residential address (optional)">
                 </div>
                 <div class="modal-footer mt-4 flex-end gap-2">
                     <button type="button" class="btn btn-text" onclick="closeModal('add-parent-modal')">Cancel</button>
@@ -1613,7 +1734,7 @@
 
     <!-- Script Injection -->
         <script src="supabase-config.js"></script>
-    <script src="app.js?v=24"></script>
+    <script src="app.js?v=27"></script>
 
     <!-- Return Items Modal -->
     <div id="return-items-modal" class="modal hidden">

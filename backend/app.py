@@ -8,6 +8,7 @@ import traceback
 try:
     from . import config as config_module
     from .config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
+    from .auth_middleware import init_auth_middleware
     from .routes.auth import auth_bp
     from .routes.schools import schools_bp
     from .routes.students import students_bp
@@ -15,6 +16,7 @@ try:
 except ImportError:
     import config as config_module
     from config import DEBUG, CORS_ORIGINS, PERMANENT_SESSION_LIFETIME
+    from auth_middleware import init_auth_middleware
     from routes.auth import auth_bp
     from routes.schools import schools_bp
     from routes.students import students_bp
@@ -27,14 +29,16 @@ app = Flask(__name__)
 app.config.from_object(config_module)
 app.config["PERMANENT_SESSION_LIFETIME"] = PERMANENT_SESSION_LIFETIME
 
-# CORS is handled by Flask-CORS so preflight responses include the headers
-# expected by the browser and Vercel edge runtime.
+# Initialize JWT Authentication Middleware
+init_auth_middleware(app)
+
+# CORS configuration
 CORS(
     app,
     origins=CORS_ORIGINS,
     supports_credentials=True,
     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-User-Role", "X-User-School-Id", "X-User-Id"],
+    allow_headers=["Content-Type", "Authorization", "X-User-Role", "X-User-School-Id", "X-User-Id", "X-Idempotency-Key"],
 )
 
 # Register blueprints (route modules)
@@ -54,8 +58,22 @@ def health_check():
 
 @app.route("/health", methods=["GET"])
 def health():
-    """Another health check endpoint"""
-    return jsonify({"status": "ok"}), 200
+    """Health check endpoint verifying Supabase PostgreSQL connectivity"""
+    try:
+        try:
+            from .supabase_client import get_connection, release_connection
+        except ImportError:
+            from supabase_client import get_connection, release_connection
+        conn, pool = get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1;")
+                cur.fetchone()
+        finally:
+            release_connection(conn, pool)
+        return jsonify({"status": "ok", "database": "supabase"}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "database": "disconnected", "message": str(e)}), 503
 
 # Error handlers
 @app.errorhandler(404)

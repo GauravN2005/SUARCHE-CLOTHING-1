@@ -18,7 +18,7 @@ This project consists of:
 ```bash
 FLASK_ENV=production
 SECRET_KEY=your-very-secure-random-key-here
-SUPABASE_URL=https://hsnlgbtiakdcjydvgkzj.supabase.co/
+SUPABASE_URL=https://xmctwpxetjixawskikke.supabase.co/
 SUPABASE_ANON_KEY=your-supabase-anon-key-here
 CORS_ORIGINS=https://suarche-clothing-2-frontend.vercel.app,https://your-custom-domain.com
 ```

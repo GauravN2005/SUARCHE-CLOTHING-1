@@ -96,16 +96,27 @@ def _get_row_value(row, aliases):
 
 
 def _clean_item_name(value):
-    raw = str(value or "").strip()
-    cleaned = re.sub(r"\s+", " ", raw)
-    cleaned = cleaned.strip() or raw
-    if re.match(r"^(boy|boys|girl|girls|male|female)\s+shirt$", cleaned, flags=re.IGNORECASE):
-        return re.sub(r"\s+", " ", cleaned).title()
-    if cleaned.lower() == "rubber band":
+    raw = re.sub(r"[\s_-]+", " ", str(value or "").strip()).strip()
+    if not raw:
+        return ""
+    lower = raw.lower()
+    if re.match(r"^(boy|boys|male)\s+shirt$", lower):
+        return "Boy Shirt"
+    if re.match(r"^(girl|girls|female)\s+shirt$", lower):
+        return "Girl Shirt"
+    if lower in ["rubber band", "hair band", "hairband"]:
         return "Hair Band"
-    if cleaned.lower() == "pinafore":
+    if lower in ["pinafore", "pina"]:
         return "Pina"
-    return cleaned
+    if lower in ["t shirt", "tshirt"]:
+        return "T Shirt"
+    if lower in ["track pant", "trackpant"]:
+        return "Track Pant"
+    if lower in ["pt suit", "ptsuit"]:
+        return "Pt Suit"
+    if lower in ["school bag", "bag"]:
+        return "School Bag"
+    return raw.title()
 
 
 def _canonical_item_name(name):
@@ -306,11 +317,12 @@ def _build_stock_rows(price_rows, school_id):
         print(f"[SCHOOLS] Error pre-fetching from uniform_prices_each_school: {e}")
 
     for row in price_rows:
-        item = str(_get_row_value(row, ["Item", "item", "Article", "Articles", "Product"]) or "").strip()
-        if not item:
+        raw_item = str(_get_row_value(row, ["Item", "item", "Article", "Articles", "Product"]) or "").strip()
+        if not raw_item:
             continue
+        item = _clean_item_name(raw_item)
             
-        size = str(_get_row_value(row, ["size", "Size", "SIZE"]) or "").strip()
+        size = re.sub(r"\s+", " ", str(_get_row_value(row, ["size", "Size", "SIZE"]) or "").strip())
         stock = _to_int(
             _get_row_value(row, [
                 "Available Stock", "Available_Stock", "available stock", "available_stock", "availablestock", "AvailableStock",
@@ -319,8 +331,8 @@ def _build_stock_rows(price_rows, school_id):
             0,
         )
         
-        # Normalize item and size
-        item_norm = " ".join(item.strip().lower().split())
+        # Normalize item and size for matching against uniform_prices_each_school
+        item_norm = " ".join(_clean_item_name(item).lower().split())
         if size is None or str(size).strip().lower() in ["none", "null", "nan", ""]:
             size_norm = ""
         else:
@@ -332,9 +344,9 @@ def _build_stock_rows(price_rows, school_id):
         if matches:
             # Generate a row for each match, updating the stock
             for m in matches:
-                std = str(m.get("Standard") or "").strip()
-                gnd = str(m.get("Gender") or "").strip().lower()
-                prc = _to_float(m.get("Price"), 0.0)
+                std = str(m.get("Standard") or m.get("standard") or "").strip()
+                gnd = str(m.get("Gender") or m.get("gender") or "").strip().lower()
+                prc = _to_float(m.get("Price") or m.get("price"), 0.0)
                 
                 if gnd not in ["boy", "girl"]:
                     # For unisex/unsized items, store duplicate records for boy and girl
@@ -405,10 +417,27 @@ def _build_stock_rows(price_rows, school_id):
                 "stock": stock,
             })
             
-    return stock_rows
+    # Deduplicate by (standard, item, gender, size) so case variants never create duplicate stock rows
+    deduped = {}
+    for sr in stock_rows:
+        dkey = (
+            _normalize_standard(sr.get("standard")),
+            _normalize_item_token(sr.get("item")),
+            _normalize_gender(sr.get("gender")),
+            re.sub(r"\s+", " ", str(sr.get("size") or "").strip().lower()),
+        )
+        deduped[dkey] = sr
+    return list(deduped.values())
+
+
+_CACHED_STOCK_TABLE = None
+_CACHED_STUDENTS_TABLE = None
 
 
 def _resolve_stock_table():
+    global _CACHED_STOCK_TABLE
+    if _CACHED_STOCK_TABLE:
+        return _CACHED_STOCK_TABLE
     # Keep multiple name variants to support historical typo variants in existing DBs.
     candidates = [
         "school_stocks",
@@ -422,6 +451,7 @@ def _resolve_stock_table():
         try:
             supabase.table(table_name).select("*").limit(1).execute()
             print(f"[INFO] Using pricing table: {table_name}")
+            _CACHED_STOCK_TABLE = table_name
             return table_name
         except Exception:
             continue
@@ -430,10 +460,14 @@ def _resolve_stock_table():
 
 
 def _resolve_students_table():
+    global _CACHED_STUDENTS_TABLE
+    if _CACHED_STUDENTS_TABLE:
+        return _CACHED_STUDENTS_TABLE
     candidates = ["students", "student", "samata_students", "samata_school_students"]
     for table_name in candidates:
         try:
             supabase.table(table_name).select("*").limit(1).execute()
+            _CACHED_STUDENTS_TABLE = table_name
             return table_name
         except Exception:
             continue
@@ -722,7 +756,7 @@ def get_uniform_catalog(school_id):
         stock_table = _resolve_stock_table()
         if stock_table:
             try:
-                stock_res = supabase.table(stock_table).select("item", "size").eq("school_id", school_id).execute()
+                stock_res = supabase.table(stock_table).select("item, size").eq("school_id", school_id).execute()
                 stock_rows = stock_res.data or []
                 if stock_rows:
                     sizes_by_item = {}
@@ -1031,34 +1065,65 @@ def get_total_remaining_report():
             stock_rows = supabase.table(stock_table).select("*").order("standard", desc=False).execute().data or []
             stock_rows = [row for row in stock_rows if str(row.get("school_id", "")).strip() in ["", school_id]]
 
-        # Simple sold-stock calculation: assume an initial uploaded stock value and
-        # compute sold = max(0, INITIAL_STOCK_DEFAULT - remaining_stock).
-        # This avoids unreliable matching across invoices and guarantees sold <= initial.
-        # If you have a different initial per-row, set INITIAL_STOCK_DEFAULT accordingly
-        # or extend the stock upload to include an explicit 'initial_stock' column.
-        pass
+        # Compute actual sold_stock from paid invoices for this school (never hardcoded defaults)
+        sold_by_item_size = defaultdict(int)
+        try:
+            paid_invs = (
+                supabase.table("invoices")
+                .select("id, status")
+                .eq("school_id", school_id)
+                .execute()
+                .data or []
+            )
+            paid_inv_ids = [
+                str(inv.get("id")).strip()
+                for inv in paid_invs
+                if str(inv.get("status") or "").strip().lower() == "paid" and inv.get("id")
+            ]
+            for id_batch in _chunked(paid_inv_ids, 200):
+                inv_items = (
+                    supabase.table("invoice_items")
+                    .select("item_name, size, quantity")
+                    .in_("invoice_id", id_batch)
+                    .execute()
+                    .data or []
+                )
+                for it in inv_items:
+                    it_token = _normalize_item_token(it.get("item_name"))
+                    sz_token = str(it.get("size") or "").strip().lower()
+                    if sz_token == "-":
+                        sz_token = ""
+                    sold_by_item_size[(it_token, sz_token)] += _to_int(it.get("quantity"), 0)
+        except Exception as e:
+            print(f"[SCHOOLS] Warning computing sold_stock in remaining report: {e}")
 
-        normalized_rows = []
+        # Aggregate stock rows by (item.lower(), size.lower()) so multiple standards/genders sum accurately
+        grouped = {}
         for row in stock_rows:
             standard = str(row.get("standard") or "").strip()
             item = str(row.get("item") or "").strip()
             gender = str(row.get("gender") or "").strip()
             size = str(row.get("size") or row.get("Size") or row.get("SIZE") or "").strip()
             stock = _to_int(row.get("stock"), 0)
-            # Compute sold stock as difference from the initial uploaded amount.
-            sold_stock = max(0, INITIAL_STOCK_DEFAULT - stock)
 
             if not item:
                 continue
 
-            normalized_rows.append({
-                "standard": standard,
-                "item": item,
-                "gender": gender,
-                "size": size,
-                "stock": stock,
-                "sold_stock": sold_stock,
-            })
+            key = (item.lower(), size.lower())
+            if key not in grouped:
+                it_token = _normalize_item_token(item)
+                grouped[key] = {
+                    "standard": standard,
+                    "item": item,
+                    "gender": gender,
+                    "size": size,
+                    "stock": stock,
+                    "sold_stock": sold_by_item_size.get((it_token, size.lower()), 0),
+                }
+            else:
+                grouped[key]["stock"] += stock
+
+        deduplicated_rows = list(grouped.values())
 
         # Natural size sorting key for Python sorting
         def natural_size_sort_key(s):
@@ -1073,15 +1138,6 @@ def get_total_remaining_report():
                 if s_lower in sizes_order:
                     return (1, sizes_order[s_lower], s)
                 return (2, s_lower, s)
-
-        # Deduplicate rows by (item.lower(), size.lower()) to prevent duplicates in layout representation
-        seen = set()
-        deduplicated_rows = []
-        for row in normalized_rows:
-            key = (row["item"].lower(), row["size"].lower())
-            if key not in seen:
-                seen.add(key)
-                deduplicated_rows.append(row)
 
         deduplicated_rows.sort(key=lambda x: (
             x["item"].lower(),
@@ -1246,62 +1302,64 @@ def create_shoe_invoice():
         # 1. Calculate combined total
         total = sum(int(it.get("quantity", 1)) * float(it.get("unit_price", 0.0)) for it in items)
 
-        # 2. Insert shoe_invoice
-        invoice_payload = {
-            "school_id": school_id,
-            "student_id": student_id,
-            "invoice_number": invoice_number,
-            "created_by": created_by,
-            "status": status,
-            "total": total
-        }
-        inv_res = supabase.table("shoe_invoices").insert(invoice_payload).execute()
-        if not inv_res.data:
-            return jsonify({"success": False, "message": "Failed to create shoe invoice"}), 500
-        
-        invoice_id = inv_res.data[0]["id"]
+        # 2. Insert shoe_invoice, items, and decrement shoe_stocks atomically
+        from supabase_client import get_connection, release_connection
+        import psycopg2.extras
 
-        # 3. Insert items and reconcile stocks
-        for it in items:
-            it_name = it.get("item_name")
-            it_size = it.get("size")
-            it_qty = int(it.get("quantity", 1))
-            it_pending = int(it.get("pending_quantity", 0))
-            it_price = float(it.get("unit_price", 0.0))
-            shipped_qty = max(0, it_qty - it_pending)
+        conn, pool = get_connection()
+        try:
+            conn.autocommit = False
+            cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-            saved_size = f"{it_size} (Pending: {it_pending})" if it_pending > 0 else it_size
-            item_payload = {
-                "invoice_id": invoice_id,
-                "item_name": it_name,
-                "size": saved_size,
-                "quantity": it_qty,
-                "unit_price": it_price
-            }
-            supabase.table("shoe_invoice_items").insert(item_payload).execute()
+            cursor.execute(
+                """INSERT INTO shoe_invoices (school_id, student_id, invoice_number, created_by, status, total)
+                   VALUES (%s, %s, %s, %s, %s, %s) RETURNING *;""",
+                (school_id, student_id, invoice_number, created_by, status, total),
+            )
+            created_invoice = dict(cursor.fetchone())
+            invoice_id = created_invoice["id"]
 
-            # Decrement stock in shoe_stocks (ONLY if status is NOT Draft and it_qty > 0)
-            if status.lower() != "draft" and it_qty > 0:
-                try:
-                    stock_record = supabase.table("shoe_stocks")\
-                        .select("id, stock")\
-                        .eq("school_id", school_id)\
-                        .eq("item_name", it_name)\
-                        .eq("size", it_size)\
-                        .execute()
-                    
-                    if stock_record.data:
-                        rec = stock_record.data[0]
-                        current_stock = int(rec.get("stock", 0))
-                        new_stock = max(0, current_stock - it_qty)
-                        supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
-                except Exception as ex:
-                    print(f"[SHOE INVOICE] Stock decrement error for {it_name}: {ex}")
+            for it in items:
+                it_name = it.get("item_name")
+                it_size = it.get("size")
+                it_qty = int(it.get("quantity", 1))
+                it_pending = int(it.get("pending_quantity", 0))
+                it_price = float(it.get("unit_price", 0.0))
+
+                saved_size = f"{it_size} (Pending: {it_pending})" if it_pending > 0 else it_size
+                cursor.execute(
+                    """INSERT INTO shoe_invoice_items (invoice_id, item_name, size, quantity, unit_price)
+                       VALUES (%s, %s, %s, %s, %s);""",
+                    (invoice_id, it_name, saved_size, it_qty, it_price),
+                )
+
+                # Atomic stock check & decrement (ONLY if status is NOT Draft and it_qty > 0)
+                if status.lower() != "draft" and it_qty > 0:
+                    cursor.execute(
+                        """UPDATE shoe_stocks SET stock = stock - %s
+                           WHERE school_id = %s AND item_name = %s AND size = %s AND stock >= %s RETURNING id;""",
+                        (it_qty, school_id, it_name, it_size, it_qty),
+                    )
+                    if not cursor.fetchone():
+                        conn.rollback()
+                        cursor.close()
+                        return jsonify({
+                            "success": False,
+                            "message": f"Insufficient shoe stock for {it_name} (Size: {it_size}). Requested: {it_qty}",
+                        }), 400
+
+            conn.commit()
+            cursor.close()
+        except Exception as tx_err:
+            conn.rollback()
+            raise tx_err
+        finally:
+            release_connection(conn, pool)
 
         return jsonify({
             "success": True,
             "message": "Shoe invoice created successfully",
-            "invoice": inv_res.data[0]
+            "invoice": created_invoice
         }), 201
     except Exception as e:
         print(f"Create shoe invoice error: {str(e)}")
@@ -1320,7 +1378,7 @@ def get_shoe_invoices():
         offset = 0
         while True:
             res = supabase.table("shoe_invoices")\
-                .select("*, student:students(student_name, std), items:shoe_invoice_items(*)")\
+                .select("*")\
                 .eq("school_id", school_id)\
                 .order("created_at", desc=True)\
                 .range(offset, offset + limit - 1)\
@@ -1330,14 +1388,31 @@ def get_shoe_invoices():
             if len(data) < limit:
                 break
             offset += limit
-        
+
         invoices = all_invoices
-        
-        # Flatten student info for compatibility with existing UI code
+
+        # Batch-load student names/standards and shoe invoice items
+        student_ids = list({str(inv.get("student_id")).strip() for inv in invoices if inv.get("student_id")})
+        invoice_ids = [str(inv.get("id")).strip() for inv in invoices if inv.get("id")]
+
+        student_map = {}
+        for id_batch in _chunked(student_ids, 200):
+            st_rows = supabase.table("students").select("id, student_name, std").in_("id", id_batch).execute().data or []
+            for st in st_rows:
+                student_map[str(st.get("id"))] = st
+
+        items_by_invoice = defaultdict(list)
+        for id_batch in _chunked(invoice_ids, 200):
+            it_rows = supabase.table("shoe_invoice_items").select("*").in_("invoice_id", id_batch).execute().data or []
+            for it in it_rows:
+                items_by_invoice[str(it.get("invoice_id"))].append(it)
+
         for inv in invoices:
-            student = inv.get("student") or {}
+            student = student_map.get(str(inv.get("student_id"))) or {}
+            inv["student"] = student
             inv["student_name"] = student.get("student_name", "Unknown Student")
             inv["std"] = student.get("std", "-")
+            inv["items"] = items_by_invoice.get(str(inv.get("id")), [])
 
         return jsonify({"success": True, "invoices": invoices}), 200
     except Exception as e:
@@ -1359,53 +1434,68 @@ def mark_shoe_invoice_paid(invoice_id):
         if str(invoice.get("status") or "").lower() == "paid":
             return jsonify({"success": True, "message": "Invoice is already paid"}), 200
 
-        # 2. Update status to 'Paid' in shoe_invoices
-        supabase.table("shoe_invoices").update({"status": "Paid"}).eq("id", invoice_id).execute()
+        # 2. Atomically transition Draft -> Paid and decrement shoe_stocks
+        from supabase_client import get_connection, release_connection
+        import psycopg2.extras
 
-        # 3. Retrieve items and decrement stock in shoe_stocks
-        items_res = supabase.table("shoe_invoice_items").select("*").eq("invoice_id", invoice_id).execute()
-        items = items_res.data or []
-        
-        school_id = invoice.get("school_id")
-        
-        for it in items:
-            item_name = it.get("item_name") or ""
-            clean_item_name = item_name.replace(" (Pending)", "").strip()
-            
-            size_val = it.get("size") or ""
-            clean_size = size_val
-            if "(Pending:" in size_val:
-                m = re.match(r"(.*?)\s*\(Pending:\s*(\d+)\)", size_val, re.IGNORECASE)
-                if m:
-                    clean_size = m.group(1).strip()
-            
-            qty = int(it.get("quantity", 0))
-            if qty > 0 and school_id and clean_item_name and clean_size:
-                try:
-                    stock_record = supabase.table("shoe_stocks")\
-                        .select("id, stock")\
-                        .eq("school_id", school_id)\
-                        .eq("item_name", clean_item_name)\
-                        .eq("size", clean_size)\
-                        .execute()
-                    
-                    if stock_record.data:
-                        rec = stock_record.data[0]
-                        current_stock = int(rec.get("stock", 0))
-                        new_stock = max(0, current_stock - qty)
-                        supabase.table("shoe_stocks").update({"stock": new_stock}).eq("id", rec["id"]).execute()
-                except Exception as e:
-                    print(f"[SHOE INVOICE PAY] Stock decrement error: {e}")
-            
-            # Clean up pending sizes inside the database items
-            if "(Pending:" in size_val:
-                m = re.match(r"(.*?)\s*\(Pending:\s*(\d+)\)", size_val, re.IGNORECASE)
-                if m:
-                    clean_size = m.group(1).strip()
-                    try:
-                        supabase.table("shoe_invoice_items").update({"size": clean_size}).eq("id", it["id"]).execute()
-                    except Exception as e:
-                        print(f"[SHOE INVOICE PAY] Size clean error: {e}")
+        conn, pool = get_connection()
+        try:
+            conn.autocommit = False
+            cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+            cursor.execute(
+                "UPDATE shoe_invoices SET status = 'Paid' WHERE id = %s AND LOWER(status) != 'paid' RETURNING *;",
+                (str(invoice_id),),
+            )
+            updated_inv = cursor.fetchone()
+            if not updated_inv:
+                conn.rollback()
+                cursor.close()
+                return jsonify({"success": True, "message": "Invoice is already paid"}), 200
+
+            cursor.execute("SELECT * FROM shoe_invoice_items WHERE invoice_id = %s;", (str(invoice_id),))
+            items = cursor.fetchall() or []
+            school_id = invoice.get("school_id")
+
+            for it in items:
+                item_name = it.get("item_name") or ""
+                clean_item_name = item_name.replace(" (Pending)", "").strip()
+
+                size_val = it.get("size") or ""
+                clean_size = size_val
+                if "(Pending:" in size_val:
+                    m = re.match(r"(.*?)\s*\(Pending:\s*(\d+)\)", size_val, re.IGNORECASE)
+                    if m:
+                        clean_size = m.group(1).strip()
+
+                qty = int(it.get("quantity", 0))
+                if qty > 0 and school_id and clean_item_name and clean_size:
+                    cursor.execute(
+                        """UPDATE shoe_stocks SET stock = stock - %s
+                           WHERE school_id = %s AND item_name = %s AND size = %s AND stock >= %s RETURNING id;""",
+                        (qty, school_id, clean_item_name, clean_size, qty),
+                    )
+                    if not cursor.fetchone():
+                        conn.rollback()
+                        cursor.close()
+                        return jsonify({
+                            "success": False,
+                            "message": f"Insufficient shoe stock for {clean_item_name} (Size: {clean_size}). Requested: {qty}",
+                        }), 400
+
+                if "(Pending:" in size_val and clean_size != size_val:
+                    cursor.execute(
+                        "UPDATE shoe_invoice_items SET size = %s WHERE id = %s;",
+                        (clean_size, it["id"]),
+                    )
+
+            conn.commit()
+            cursor.close()
+        except Exception as tx_err:
+            conn.rollback()
+            raise tx_err
+        finally:
+            release_connection(conn, pool)
 
         return jsonify({"success": True, "message": "Shoe invoice marked as Paid successfully"}), 200
     except Exception as e:
